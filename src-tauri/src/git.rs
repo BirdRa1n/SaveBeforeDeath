@@ -1,0 +1,215 @@
+//! Execução dos comandos `git`. Usa sempre lista de argumentos (sem shell).
+
+use std::{path::Path, process::Stdio, time::Duration};
+
+use tokio::process::Command;
+
+use crate::store::{CommitInfo, Repo};
+
+const GIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+pub struct SyncOutcome {
+    pub cloned: bool,
+    pub pulled: u32,
+    pub commit: Option<CommitInfo>,
+    pub branch: Option<String>,
+}
+
+pub enum SyncError {
+    /// Não foi possível falar com o remoto (fetch/clone falhou).
+    Offline(String),
+    /// O remoto respondeu, mas algo local deu errado.
+    Failed(String),
+}
+
+async fn git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(args)
+        // Nunca pedir credenciais interativamente — o processo roda em segundo plano.
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env("GIT_ASKPASS", "")
+        .env("SSH_ASKPASS", "")
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(dir) = cwd {
+        cmd.current_dir(dir);
+    }
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+
+    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "git excedeu o tempo limite (10 min)".to_string())?
+        .map_err(|e| format!("falha ao executar git: {e}"))?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if out.status.success() {
+        Ok(stdout)
+    } else if stderr.is_empty() {
+        Err(if stdout.is_empty() { format!("git saiu com {}", out.status) } else { stdout })
+    } else {
+        Err(stderr)
+    }
+}
+
+pub async fn version() -> Result<String, String> {
+    git(&["--version"], None).await
+}
+
+pub async fn sync(repo: &Repo) -> Result<SyncOutcome, SyncError> {
+    let path = Path::new(&repo.path);
+    if path.join(".git").exists() {
+        update(repo, path).await
+    } else {
+        clone(repo, path).await
+    }
+}
+
+async fn clone(repo: &Repo, path: &Path) -> Result<SyncOutcome, SyncError> {
+    let non_empty = std::fs::read_dir(path).map(|mut d| d.next().is_some()).unwrap_or(false);
+    if non_empty {
+        return Err(SyncError::Failed(format!(
+            "A pasta {} já existe e não é um repositório git",
+            path.display()
+        )));
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| SyncError::Failed(e.to_string()))?;
+    }
+
+    let dest = path.display().to_string();
+    let mut args = vec!["clone", "--no-progress"];
+    if let Some(b) = &repo.branch {
+        args.extend(["--branch", b.as_str()]);
+    }
+    args.extend(["--", repo.url.as_str(), dest.as_str()]);
+
+    if let Err(e) = git(&args, None).await {
+        return Err(if looks_unreachable(&e) { SyncError::Offline(e) } else { SyncError::Failed(e) });
+    }
+
+    let pulled = git(&["rev-list", "--count", "HEAD"], Some(path))
+        .await
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+
+    Ok(SyncOutcome { cloned: true, pulled, commit: last_commit(path).await, branch: current_branch(path).await })
+}
+
+async fn update(repo: &Repo, path: &Path) -> Result<SyncOutcome, SyncError> {
+    // Mantém o origin igual ao cadastrado (a URL pode ter sido editada).
+    if git(&["remote", "set-url", "origin", &repo.url], Some(path)).await.is_err() {
+        let _ = git(&["remote", "add", "origin", &repo.url], Some(path)).await;
+    }
+
+    // 1) fetch → define online/offline
+    git(&["fetch", "--prune", "--no-progress", "origin"], Some(path))
+        .await
+        .map_err(SyncError::Offline)?;
+
+    // 2) garante a branch configurada
+    let mut branch = current_branch(path).await;
+    if let Some(wanted) = &repo.branch {
+        if branch.as_deref() != Some(wanted.as_str()) {
+            git(&["checkout", wanted], Some(path)).await.map_err(SyncError::Failed)?;
+            branch = Some(wanted.clone());
+        }
+    }
+
+    // 3) descobre o alvo do merge
+    let target = match &repo.branch {
+        Some(b) => Some(format!("origin/{b}")),
+        None => match git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], Some(path)).await {
+            Ok(u) if !u.is_empty() => Some(u),
+            _ => branch.as_ref().map(|b| format!("origin/{b}")),
+        },
+    };
+    let Some(target) = target else {
+        // Repositório remoto vazio ou HEAD destacado: nada para aplicar.
+        return Ok(SyncOutcome { cloned: false, pulled: 0, commit: last_commit(path).await, branch });
+    };
+    if git(&["rev-parse", "--verify", "--quiet", &target], Some(path)).await.is_err() {
+        return Err(SyncError::Failed(format!("A branch remota {target} não existe mais")));
+    }
+
+    // 4) fast-forward
+    let before = git(&["rev-parse", "HEAD"], Some(path)).await.ok();
+    git(&["merge", "--ff-only", "--no-edit", &target], Some(path)).await.map_err(SyncError::Failed)?;
+    let after = git(&["rev-parse", "HEAD"], Some(path)).await.ok();
+
+    let pulled = match (before, after) {
+        (Some(b), Some(a)) if a != b => git(&["rev-list", "--count", &format!("{b}..{a}")], Some(path))
+            .await
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0),
+        (None, Some(a)) => git(&["rev-list", "--count", &a], Some(path)).await.ok().and_then(|s| s.parse().ok()).unwrap_or(0),
+        _ => 0,
+    };
+
+    Ok(SyncOutcome { cloned: false, pulled, commit: last_commit(path).await, branch })
+}
+
+async fn current_branch(path: &Path) -> Option<String> {
+    git(&["rev-parse", "--abbrev-ref", "HEAD"], Some(path)).await.ok().filter(|b| !b.is_empty() && b != "HEAD")
+}
+
+async fn last_commit(path: &Path) -> Option<CommitInfo> {
+    let out = git(&["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%an%x1f%cI"], Some(path)).await.ok()?;
+    let mut parts = out.split('\u{1f}');
+    Some(CommitInfo {
+        hash: parts.next()?.to_string(),
+        short_hash: parts.next()?.to_string(),
+        message: parts.next()?.to_string(),
+        author: parts.next()?.to_string(),
+        date: parts.next()?.to_string(),
+    })
+}
+
+fn looks_unreachable(err: &str) -> bool {
+    let e = err.to_lowercase();
+    [
+        "not found",
+        "does not appear to be a git repository",
+        "could not read from remote",
+        "could not resolve",
+        "unable to access",
+        "authentication failed",
+        "permission denied",
+        "connection",
+        "timed out",
+        "no such device or address",
+        "terminal prompts disabled",
+    ]
+    .iter()
+    .any(|p| e.contains(p))
+}
+
+/// No Windows os objetos do git são somente-leitura; tira o atributo e apaga.
+pub async fn force_remove(path: &Path) -> bool {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        fn clear_readonly(p: &Path) {
+            if let Ok(entries) = std::fs::read_dir(p) {
+                for e in entries.flatten() {
+                    let ep = e.path();
+                    if ep.is_dir() {
+                        clear_readonly(&ep);
+                    } else if let Ok(meta) = ep.metadata() {
+                        let mut perm = meta.permissions();
+                        #[allow(clippy::permissions_set_readonly_false)]
+                        perm.set_readonly(false);
+                        let _ = std::fs::set_permissions(&ep, perm);
+                    }
+                }
+            }
+        }
+        clear_readonly(&path);
+        std::fs::remove_dir_all(&path).is_ok()
+    })
+    .await
+    .unwrap_or(false)
+}

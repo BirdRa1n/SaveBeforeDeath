@@ -1,0 +1,7 @@
+# Rust / Tauri
+/src-tauri/target
+/src-tauri/gen/schemas
+
+# Dados locais de teste
+/data
+/repos
