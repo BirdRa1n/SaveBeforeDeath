@@ -140,7 +140,7 @@ kbd {
 .filter-wrap { position: relative; }
 .filter-wrap .menu { position: absolute; top: 44px; right: 0; }
 
-.columns { display: grid; grid-template-columns: 400px 1fr; gap: 24px; align-items: start; }
+.columns { display: grid; grid-template-columns: 340px 1fr; gap: 24px; align-items: start; }
 .section-title { font-size: 14px; font-weight: 600; margin: 0 0 12px; }
 .col-left .section-title:not(:first-child) { margin-top: 28px; }
 
@@ -175,7 +175,7 @@ kbd {
 .feed-time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
 
 /* ───────── Cards ───────── */
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
 .card {
   position: relative; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-2);
   padding: 16px; cursor: pointer; transition: border-color .15s, background .15s; min-width: 0;
