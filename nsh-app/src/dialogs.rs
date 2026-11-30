@@ -92,11 +92,15 @@ fn drawer_body(ui: Ui, id: String) -> impl IntoElement {
                 .py_4()
                 .border_b_1()
                 .border_color(move || theme().border)
+                .child(ui::provider_badge(rv!(|r: &Repo| ui::source(&r.url).0), 36.0))
                 .child(
                     view()
                         .flex_1()
                         .child(text(rv!(|r: &Repo| r.name.clone())).text_size(px(17.0)).font_weight(FontWeight::SEMIBOLD))
-                        .child(small(rv!(|r: &Repo| ui::source_label(&r.url)))),
+                        .child(small(rv!(|r: &Repo| {
+                            let (_, provider, label) = ui::source(&r.url);
+                            format!("{provider} · {label}")
+                        }))),
                 )
                 .child(button("✕", Kind::Default, move || ui.drawer.set(None))),
         )
@@ -578,10 +582,23 @@ fn remote_box(lookup: Signal<Lookup>, is_edit: bool) -> impl IntoElement {
                     .text_color(rgb(ui::AMBER))
                     .into_element()
                 };
+                let kind = info.provider.clone();
+                let kind: &'static str = match kind.as_str() {
+                    "github" => "github",
+                    "gitlab" => "gitlab",
+                    "local" => "local",
+                    _ => "git",
+                };
                 view()
                     .gap_2()
-                    .child(small(provider))
-                    .child(label(title).font_weight(FontWeight::MEDIUM))
+                    .child(
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_3()
+                            .child(ui::provider_badge(move || kind, 32.0))
+                            .child(view().flex_1().child(small(provider)).child(label(title).font_weight(FontWeight::MEDIUM))),
+                    )
                     .child(info.description.clone().map(|d| small(d).number_of_lines(3)))
                     .child(view().flex_row().flex_wrap().gap(px(6.0)).children(tags.into_iter().map(tag)))
                     .child(foot)

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Local, Utc};
 use nsh_base::theme;
-use nsh_core::element::FontWeight;
+use nsh_core::element::{FontWeight, ImageSrc};
 use nsh_core::prelude::*;
 
 use crate::store::{EventKind, Repo, Status};
@@ -120,17 +120,59 @@ pub fn fmt_interval(min: u64) -> String {
     }
 }
 
-/// `https://github.com/dono/projeto.git` → `dono/projeto`; caminhos locais ficam como estão.
+/// Origem de um repositório: provedor (mesma detecção do `remote.rs`) e rótulo
+/// `host/caminho`, como o `parseSource()` do app.js.
+pub fn source(url: &str) -> (&'static str, &'static str, String) {
+    let parsed = crate::remote::parse(url.trim());
+    let (provider, provider_label) = crate::remote::provider_for(parsed.host.as_deref());
+    let path = parsed.path.unwrap_or_else(|| url.to_string());
+    let label = match parsed.host {
+        Some(h) => format!("{h}/{path}"),
+        None => path,
+    };
+    (provider, provider_label, label)
+}
+
 pub fn source_label(url: &str) -> String {
-    let u = url.trim_end_matches('/').trim_end_matches(".git");
-    if let Some(rest) = u.split("://").nth(1) {
-        let rest = rest.split_once('@').map(|(_, r)| r).unwrap_or(rest);
-        return rest.split_once('/').map(|(_, p)| p.to_string()).unwrap_or_else(|| rest.to_string());
+    source(url).2
+}
+
+// ───────────────────────── Ícones (os mesmos SVGs do app.js) ─────────────────────────
+
+const STROKE: &str = r#"fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round""#;
+
+pub fn icon_markup(provider: &str) -> String {
+    match provider {
+        "github" => r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8"/></svg>"#.into(),
+        "gitlab" => r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor"><path d="m15.7 6.3-.02-.06-2.1-5.5a.55.55 0 0 0-1.04.04l-1.42 4.35H4.88L3.46.78A.55.55 0 0 0 2.42.74L.32 6.24l-.02.06a3.9 3.9 0 0 0 1.3 4.5l.01.01 3.2 2.4 1.58 1.2.96.72a.65.65 0 0 0 .78 0l.96-.73 1.59-1.2 3.21-2.4.01-.01a3.9 3.9 0 0 0 1.3-4.49"/></svg>"#.into(),
+        "local" => format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" {STROKE}><path d="M1.5 4.5a1 1 0 0 1 1-1h3.5l1.5 1.5h6a1 1 0 0 1 1 1v6.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/></svg>"#),
+        // bitbucket, gitea, azure e servidores próprios: o ícone genérico do Git (como no app.js).
+        _ => format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" {STROKE}><circle cx="5" cy="4" r="1.5"/><circle cx="5" cy="12" r="1.5"/><circle cx="11" cy="8" r="1.5"/><path d="M5 5.5v5M6.3 4.8 9.7 7.2"/></svg>"#),
     }
-    if let Some((_, path)) = u.split_once(':').filter(|(h, _)| h.contains('@')) {
-        return path.to_string();
-    }
-    u.to_string()
+}
+
+pub fn branch_markup() -> String {
+    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" {STROKE}><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5" r="1.5"/><path d="M4.5 5v6M11.5 6.5c0 3-7 2.5-7 4.5"/></svg>"#)
+}
+
+/// Ícone SVG na cor do texto.
+pub fn icon(markup: impl Fn() -> String + 'static, size: f32) -> impl IntoElement {
+    svg(move || ImageSrc::svg_markup(&markup()))
+        .size(px(size))
+        .text_color(move || theme().foreground)
+}
+
+/// O círculo com o ícone do provedor (cards, detalhes, formulário).
+pub fn provider_badge(provider: impl Fn() -> &'static str + 'static, size: f32) -> impl IntoElement {
+    view()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded_full()
+        .border_1()
+        .border_color(move || theme().border)
+        .items_center()
+        .justify_center()
+        .child(icon(move || icon_markup(provider()), size * 0.5))
 }
 
 pub fn first_line(s: &str) -> String {

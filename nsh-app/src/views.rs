@@ -475,16 +475,7 @@ pub fn card(ui: Ui, r: ReadSignal<Repo>) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap_3()
-                .child(
-                    view()
-                        .size(px(32.0))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(move || theme().border)
-                        .items_center()
-                        .justify_center()
-                        .child(text(move || r.with(|r| r.name.chars().next().unwrap_or('?').to_uppercase().to_string())).text_size(px(14.0))),
-                )
+                .child(ui::provider_badge(move || r.with(|r| ui::source(&r.url).0), 32.0))
                 .child(
                     view()
                         .flex_1()
@@ -523,18 +514,25 @@ pub fn card(ui: Ui, r: ReadSignal<Repo>) -> impl IntoElement {
             })
             .number_of_lines(1),
         )
-        .child(small(move || {
-            let n = ui.now.get();
-            r.with(|r| {
-                let branch = r.current_branch.clone().or(r.branch.clone()).unwrap_or_else(|| "—".into());
-                let hash = r.last_commit.as_ref().map(|c| format!(" · {}", c.short_hash)).unwrap_or_default();
-                let sync = match r.last_sync {
-                    Some(t) => format!("sincronizado {}", ui::time_ago(Some(t), n)),
-                    None => "nunca sincronizado".into(),
-                };
-                format!("⎇ {branch}{hash} · {sync}")
-            })
-        }))
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .child(view().opacity(0.6).child(ui::icon(ui::branch_markup, 12.0)))
+                .child(small(move || {
+                    let n = ui.now.get();
+                    r.with(|r| {
+                        let branch = r.current_branch.clone().or(r.branch.clone()).unwrap_or_else(|| "—".into());
+                        let hash = r.last_commit.as_ref().map(|c| format!(" · {}", c.short_hash)).unwrap_or_default();
+                        let sync = match r.last_sync {
+                            Some(t) => format!("sincronizado {}", ui::time_ago(Some(t), n)),
+                            None => "nunca sincronizado".into(),
+                        };
+                        format!("{branch}{hash} · {sync}")
+                    })
+                })),
+        )
         .child(when(move || r.with(|r| r.remote_online == Some(false) || health(r) == Health::Error), move || {
             text(move || {
                 let n = ui.now.get();

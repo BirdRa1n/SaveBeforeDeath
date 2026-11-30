@@ -18,7 +18,8 @@ comparar as duas abordagens com o mesmo backend.
 | Configurações: pasta dos repositórios (alterar/usar padrão/abrir), iniciar com o Windows, continuar na bandeja, dados do app, versão do git | ✅ |
 | Bandeja com tooltip de resumo e menu; fechar → bandeja (ou sair, conforme a configuração); `--minimized` | ✅ |
 | Instância única | ✅ no app empacotado por `nsh package`; pelo `cargo build` direto não é aplicada |
-| Atalhos de teclado `/` e `F`, ícones SVG dos provedores, anéis de progresso | ➖ simplificados (barras e letras no lugar dos ícones) |
+| Ícones dos provedores (GitHub, GitLab, servidor Git, pasta local) e rótulo `host/caminho` em cards, detalhes e formulário | ✅ (os mesmos SVGs do app.js) |
+| Atalhos de teclado `/` e `F`, anéis de progresso | ➖ simplificados (anéis viraram barras) |
 
 ## Como foi feito
 
@@ -49,7 +50,7 @@ instalado, para os dois não disputarem os mesmos JSON.
 | Processos | 7 (app + 6 `msedgewebview2`) | **1** |
 | Memória privada, janela aberta | ~275 MB | **~66 MB** |
 | Memória privada, só na bandeja | ~300 MB | **~55–60 MB** |
-| `.exe` release (`cargo build`) | **5,2 MB** | 12,4 MB |
+| `.exe` release (`cargo build`) | **5,2 MB** | 14,2 MB (com o recurso `svg`) |
 | App empacotado (`nsh package`) | instalador NSIS/MSI | runner de 31 MB, zip de 12,4 MB |
 | Depende do WebView2 | sim | **não** |
 | Build release | — | ~9,5 min do zero, ~3 min incremental |

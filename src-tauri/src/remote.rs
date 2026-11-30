@@ -37,14 +37,14 @@ pub struct RemoteInfo {
     pub web_url: Option<String>,
 }
 
-struct Parsed {
-    host: Option<String>,
-    path: Option<String>,
+pub(crate) struct Parsed {
+    pub host: Option<String>,
+    pub path: Option<String>,
 }
 
 /// Aceita `https://host/dono/repo(.git)`, `ssh://git@host:porta/dono/repo`,
 /// `git@host:dono/repo.git` e caminhos locais.
-fn parse(url: &str) -> Parsed {
+pub(crate) fn parse(url: &str) -> Parsed {
     let clean = |p: &str| {
         let p = p.trim_matches('/').trim_end_matches(".git").trim_matches('/').to_string();
         (!p.is_empty()).then_some(p)
@@ -68,7 +68,7 @@ fn parse(url: &str) -> Parsed {
     Parsed { host: None, path: clean(url) }
 }
 
-fn provider_for(host: Option<&str>) -> (&'static str, &'static str) {
+pub(crate) fn provider_for(host: Option<&str>) -> (&'static str, &'static str) {
     match host {
         None => ("local", "Repositório local"),
         Some(h) if h == "github.com" || h.ends_with(".github.com") || h.contains("github") => ("github", "GitHub"),
