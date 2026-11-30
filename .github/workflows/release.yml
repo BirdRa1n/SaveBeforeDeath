@@ -52,7 +52,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -78,9 +78,9 @@ jobs:
           workspaces: src-tauri
 
       - name: Instalar Node (Tauri CLI)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Build dos instaladores
         working-directory: src-tauri
@@ -138,7 +138,7 @@ jobs:
           $state = if ($env:DRAFT -eq "true") { "rascunho — revise e clique em **Publish release**" } else { "publicada" }
           @"
           ## SaveBeforeDeath $env:TAG
-          Release $state: $url
+          Release ${state}: $url
 
           | Arquivo | Tamanho |
           |---|---|
