@@ -1384,22 +1384,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nsh-app-savebeforedeath"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "env_logger",
- "nsh-base",
- "nsh-core",
- "nsh-platform-windows",
- "serde",
- "serde_json",
- "tokio",
- "ureq",
- "uuid",
-]
-
-[[package]]
 name = "nsh-base"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2073,6 +2057,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "save-before-death"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "env_logger",
+ "nsh-base",
+ "nsh-core",
+ "nsh-platform-windows",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+ "uuid",
 ]
 
 [[package]]

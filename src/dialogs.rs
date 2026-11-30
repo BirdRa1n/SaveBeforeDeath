@@ -5,7 +5,7 @@ use std::time::Duration;
 use nsh_base::theme;
 use nsh_core::element::FontWeight;
 use nsh_core::file_dialog::OpenDialog;
-use nsh_core::element::{pick_paths, set_clipboard};
+use nsh_core::element::{open_url, pick_paths, set_clipboard};
 use nsh_core::prelude::*;
 
 use crate::remote::RemoteInfo;
@@ -692,3 +692,101 @@ pub fn confirm(ui: Ui) -> impl IntoElement {
     })
 }
 
+
+// ───────────────────────── Bloqueio: git não encontrado ─────────────────────────
+
+/// Sem git o app não funciona: cobre a janela até o git ser instalado
+/// (a mesma tela da versão web). Na primeira verificação ainda não mostra nada.
+pub fn git_gate(ui: Ui) -> impl IntoElement {
+    use crate::GitState;
+    let blocked = move || match ui.git.get() {
+        GitState::Found => false,
+        GitState::Missing => true,
+        // Verificando: mantém a tela só se ela já estava aberta (git ausente antes).
+        GitState::Checking => ui.info.with(|i| i.git_version == "git não encontrado"),
+    };
+    when(blocked, move || {
+        let step = |n: &'static str, t: &'static str| {
+            view()
+                .flex_row()
+                .gap_2()
+                .child(label(n).text_color(ui::muted()))
+                .child(label(t).flex_1())
+        };
+        view()
+            .absolute()
+            .inset(px(0.0))
+            .z_index(50)
+            .items_center()
+            .justify_center()
+            // Bloqueia: o fundo não fecha nada (diferente dos outros diálogos).
+            .child(view().absolute().inset(px(0.0)).bg(rgba(0x0000_00cc)).on_press(|| {}))
+            .child(
+                panel()
+                    .w(px(520.0))
+                    .bg(move || theme().background)
+                    .child(
+                        view()
+                            .p_6()
+                            .gap_3()
+                            .child(
+                                view()
+                                    .size(px(40.0))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(rgb(ui::AMBER))
+                                    .items_center()
+                                    .justify_center()
+                                    .child(text("!").text_size(px(18.0)).font_weight(FontWeight::BOLD).text_color(rgb(ui::AMBER))),
+                            )
+                            .child(text("Git não encontrado").text_size(px(18.0)).font_weight(FontWeight::SEMIBOLD))
+                            .child(
+                                label(
+                                    "O SaveBeforeDeath usa o Git instalado no seu computador para clonar e atualizar os \
+                                     repositórios. Não encontramos o Git neste sistema, então o app fica bloqueado até ele \
+                                     ser instalado.",
+                                )
+                                .text_color(ui::muted()),
+                            )
+                            .child(
+                                view()
+                                    .gap_1()
+                                    .child(step("1.", "Baixe e instale o Git pelo site oficial: git-scm.com/downloads"))
+                                    .child(step("2.", "Conclua a instalação mantendo as opções padrão."))
+                                    .child(step("3.", "Volte aqui e clique em Verificar novamente.")),
+                            )
+                            .child(when(move || ui.git_retry_failed.get(), || {
+                                text(
+                                    "O Git ainda não foi encontrado. Se acabou de instalar, aguarde a instalação terminar \
+                                     ou reinicie o SaveBeforeDeath.",
+                                )
+                                .text_size(px(13.0))
+                                .text_color(rgb(ui::RED))
+                            })),
+                    )
+                    .child(
+                        view()
+                            .flex_row()
+                            .justify_end()
+                            .gap_2()
+                            .px_6()
+                            .py_4()
+                            .border_t_1()
+                            .border_color(move || theme().border)
+                            .bg(move || theme().card)
+                            .child(button(
+                                move || if ui.git.get() == GitState::Checking { "Verificando…" } else { "Verificar novamente" },
+                                Kind::Default,
+                                move || ui.check_git(true),
+                            ))
+                            .child(button("Baixar o Git", Kind::Primary, move || {
+                                crate::spawn_root(async move {
+                                    if !open_url(sync::GIT_DOWNLOAD_URL).await {
+                                        ui.toast("Não foi possível abrir o navegador", true);
+                                    }
+                                });
+                            })),
+                    ),
+            )
+    })
+}

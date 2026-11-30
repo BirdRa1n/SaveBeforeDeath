@@ -2,24 +2,27 @@
 name = "save-before-death"
 version = "0.1.0"
 edition = "2021"
+publish = false
 description = "Mantém cópias locais de repositórios Git sempre atualizadas."
 license = "MIT"
 
-[build-dependencies]
-tauri-build = { version = "2", features = [] }
+[workspace]
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-single-instance = "2"
-tauri-plugin-autostart = "2"
-tauri-plugin-dialog = "2"
-tauri-plugin-opener = "2"
+nsh-core = "0.7.2"
+nsh-base = "0.7.2"
+env_logger = "0.11"
 tokio = { version = "1", features = ["process", "time", "sync", "fs", "rt", "macros"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 ureq = { version = "2", features = ["json"] }
+
+# Só a plataforma Windows: o app é Windows-only. Sem os recursos opcionais
+# (editor, terminal, shader…) que o template liga e o app não usa; só `svg`, para os ícones.
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.7.2", default-features = false, features = ["svg"] }
 
 [profile.release]
 opt-level = 3

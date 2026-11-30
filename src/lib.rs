@@ -1,19 +1,13 @@
-//! SaveBeforeDeath sobre o Native Shell (nsh).
+//! SaveBeforeDeath — app desktop que mantém cópias locais de repositórios Git
+//! sempre atualizadas. Roda 100% local: sem servidor, sem conta, sem nuvem.
 //!
-//! A interface é Rust puro desenhada com views nativas (Win32/Direct2D), sem
-//! WebView nem QuickJS. O backend (`store.rs`, `git.rs`, `remote.rs`) é o
-//! mesmo do app Tauri; `sync.rs` é o porte do agendador e dos comandos.
+//! A interface usa o Native Shell (nsh): Rust puro desenhado com views nativas
+//! (Win32/Direct2D), sem WebView nem QuickJS.
 
-#[allow(dead_code)]
-#[path = "../../src-tauri/src/store.rs"]
-mod store;
-#[allow(dead_code)]
-#[path = "../../src-tauri/src/git.rs"]
-mod git;
-#[allow(dead_code)]
-#[path = "../../src-tauri/src/remote.rs"]
-mod remote;
 mod dialogs;
+mod git;
+mod remote;
+mod store;
 mod sync;
 mod ui;
 mod views;
@@ -53,6 +47,14 @@ pub enum FormMode {
     Edit(String),
 }
 
+/// O git foi encontrado? Sem ele o app fica bloqueado (tela "Git não encontrado").
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum GitState {
+    Checking,
+    Found,
+    Missing,
+}
+
 /// Dados de "Configurações".
 #[derive(Clone, Default, PartialEq)]
 pub struct Info {
@@ -80,6 +82,9 @@ pub struct Ui {
     pub confirm: Signal<Option<String>>,
     pub toast: Signal<Option<(String, bool)>>,
     toast_seq: Signal<u64>,
+    pub git: Signal<GitState>,
+    /// A última verificação manual não achou o git (mostra a mensagem de erro).
+    pub git_retry_failed: Signal<bool>,
 }
 
 impl Ui {
@@ -105,6 +110,35 @@ impl Ui {
                     this.toast.set(None);
                 }
             });
+        });
+    }
+
+    /// Procura o git e atualiza o bloqueio. `manual`: o usuário clicou em "Verificar novamente".
+    pub fn check_git(&self, manual: bool) {
+        let ui = *self;
+        if ui.git.get_untracked() == GitState::Checking && !manual && !ui.info.with_untracked(|i| i.git_version.is_empty()) {
+            return;
+        }
+        ui.git.set(GitState::Checking);
+        spawn_root(async move {
+            let found = background(sync::check_git()).await.ok().flatten();
+            match found {
+                Some(v) => {
+                    ui.info.update(|i| i.git_version = v);
+                    ui.git.set(GitState::Found);
+                    ui.git_retry_failed.set(false);
+                    if manual {
+                        ui.toast("Git encontrado. Tudo pronto!", false);
+                    }
+                    // O agendador volta a rodar sozinho; sincroniza já o que venceu.
+                    run_bg(sync::sync_all(sync::shared()));
+                }
+                None => {
+                    ui.info.update(|i| i.git_version = "git não encontrado".into());
+                    ui.git.set(GitState::Missing);
+                    ui.git_retry_failed.set(manual);
+                }
+            }
         });
     }
 
@@ -235,6 +269,8 @@ pub fn App() -> impl IntoElement {
         confirm: signal(None),
         toast: signal(None),
         toast_seq: signal(0),
+        git: signal(GitState::Checking),
+        git_retry_failed: signal(false),
     };
     if let Ok(store) = st.store.try_read() {
         let dir = store.settings.repos_dir.clone().unwrap_or_else(|| st.default_repos_dir.display().to_string());
@@ -259,14 +295,11 @@ pub fn App() -> impl IntoElement {
             }
         });
     }
-    // Versão do git e estado do autostart (lidos fora da thread da UI).
+    // Git instalado? E o estado do autostart (lidos fora da thread da UI).
+    ui.check_git(false);
     spawn(async move {
-        let v = background(sync::git_version()).await.unwrap_or_default();
         let a = blocking(sync::autostart_enabled).await.unwrap_or(false);
-        ui.info.update(|i| {
-            i.git_version = v;
-            i.autostart = a;
-        });
+        ui.info.update(|i| i.autostart = a);
     });
     // Atualiza os "há N min".
     set_interval(std::time::Duration::from_secs(15), move || ui.now.set(Utc::now()));
@@ -307,7 +340,14 @@ pub fn App() -> impl IntoElement {
             }
         })
         .content(move || {
-            MAIN.with(|m| *m.borrow_mut() = Some(current_window()));
+            let w = current_window();
+            // Ao voltar do instalador do Git, verifica de novo automaticamente.
+            w.on_focus_change(move |focused| {
+                if focused && ui.git.get_untracked() == GitState::Missing {
+                    ui.check_git(false);
+                }
+            });
+            MAIN.with(|m| *m.borrow_mut() = Some(w));
             views::shell(ui)
         })
 }
