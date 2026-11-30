@@ -280,6 +280,26 @@ kbd {
 .field input:focus, .field select:focus { border-color: #666; box-shadow: 0 0 0 3px rgba(255, 255, 255, .08); }
 .field input:disabled { color: var(--text-3); }
 .field-row { display: flex; gap: 12px; }
+.field small { color: var(--text-3); font-size: 12px; }
+.modal { width: min(600px, 100%); }
+
+/* Informações da origin consultada */
+.remote-info { margin: -4px 0 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: #000; overflow: hidden; }
+.ri-loading { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--text-2); }
+.ri-loading svg { animation: spin 1s linear infinite; }
+.ri-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.ri-head .repo-icon { width: 36px; height: 36px; }
+.ri-title { min-width: 0; flex: 1; }
+.ri-provider { font-size: 12px; color: var(--text-2); }
+.ri-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ri-desc { padding: 0 14px 10px; color: var(--text-2); font-size: 13px; }
+.ri-pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 12px; }
+.ri-pills .pill svg { width: 12px; height: 12px; }
+.ri-foot { display: flex; align-items: center; gap: 8px; padding: 9px 14px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-2); }
+.ri-foot svg { width: 14px; height: 14px; }
+.ri-foot.ok svg { color: var(--green); }
+.ri-foot.warn { color: #f7c46c; background: var(--amber-bg); align-items: flex-start; }
+.ri-foot.warn code { background: none; padding: 0; color: inherit; word-break: break-word; }
 .input-group { display: flex; gap: 6px; }
 .input-group input { flex: 1; min-width: 0; }
 .input-group .btn { height: 38px; }

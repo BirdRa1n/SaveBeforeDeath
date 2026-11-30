@@ -35,6 +35,8 @@ pub struct CommitInfo {
 pub struct Repo {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
     pub url: String,
     pub branch: Option<String>,
     pub path: String,
@@ -75,6 +77,7 @@ impl Repo {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             name,
+            description: None,
             url,
             branch,
             path,

@@ -40,10 +40,23 @@ pub async fn git_version() -> CmdResult<String> {
     git::version().await
 }
 
+/// Consulta a origin antes do cadastro (plataforma, branches, descrição…).
+#[tauri::command]
+pub async fn inspect_remote(state: State<'_, Shared>, url: String) -> CmdResult<Value> {
+    let url = url.trim().to_string();
+    validate_url(&url)?;
+    let info = crate::remote::inspect(&url).await;
+    let registered = state.store.read().await.repos.iter().find(|r| r.url == url).map(|r| r.name.clone());
+    let mut v = serde_json::to_value(info).map_err(|e| e.to_string())?;
+    v["registered_as"] = json!(registered);
+    Ok(v)
+}
+
 #[derive(Deserialize)]
 pub struct CreateRepo {
     url: String,
     name: Option<String>,
+    description: Option<String>,
     branch: Option<String>,
     path: Option<String>,
     interval_minutes: Option<u64>,
@@ -77,7 +90,8 @@ pub async fn create_repo(app: AppHandle, state: State<'_, Shared>, input: Create
         if store.repos.iter().any(|r| Path::new(&r.path) == path) {
             return Err("Já existe um repositório usando essa pasta".into());
         }
-        let repo = Repo::new(name, url, branch, path.display().to_string(), interval);
+        let mut repo = Repo::new(name, url, branch, path.display().to_string(), interval);
+        repo.description = clean(input.description);
         store.push_event(Event::new(&repo.id, &repo.name, EventKind::Added, "Repositório adicionado".into(), 0));
         store.repos.push(repo.clone());
         store.save(&state.data_dir);
@@ -91,6 +105,7 @@ pub async fn create_repo(app: AppHandle, state: State<'_, Shared>, input: Create
 #[derive(Deserialize)]
 pub struct UpdateRepo {
     name: Option<String>,
+    description: Option<String>,
     url: Option<String>,
     branch: Option<String>,
     interval_minutes: Option<u64>,
@@ -104,6 +119,9 @@ pub async fn update_repo(app: AppHandle, state: State<'_, Shared>, id: String, i
         let repo = store.repos.iter_mut().find(|r| r.id == id).ok_or("Repositório não encontrado")?;
         if let Some(name) = clean(input.name) {
             repo.name = name;
+        }
+        if let Some(d) = input.description {
+            repo.description = clean(Some(d));
         }
         if let Some(url) = clean(input.url) {
             validate_url(&url)?;

@@ -442,6 +442,7 @@ function renderDrawer() {
     </div>
     <div class="drawer-section">
       <h4>Repositório</h4>
+      ${r.description ? `<div class="kv"><div>Descrição</div><div>${esc(r.description)}</div></div>` : ""}
       <div class="kv"><div>Origin</div><div><code>${esc(r.url)}</code></div></div>
       <div class="kv"><div>Branch</div><div>${esc(r.current_branch || r.branch || "padrão do remoto")}</div></div>
       <div class="kv"><div>Pasta local</div><div><code>${esc(r.path)}</code> <button class="icon-btn" style="width:24px;height:24px;vertical-align:middle" data-copy="${esc(r.path)}" title="Copiar">${I.copy}</button></div></div>
@@ -498,18 +499,152 @@ function openForm(id = null) {
   $("#submitBtn").textContent = r ? "Salvar" : "Adicionar";
   form.path.disabled = !!r;
   $("#pickPath").hidden = !!r;
+  remote.reset();
   if (r) {
     form.url.value = r.url;
     form.name.value = r.name;
     form.branch.value = r.branch || "";
     form.path.value = r.path;
+    remote.nameTouched = true;
+    remote.description = r.description || null;
     const sel = form.interval_minutes;
     if (![...sel.options].some((o) => +o.value === r.interval_minutes)) sel.add(new Option(fmtInterval(r.interval_minutes), r.interval_minutes));
     sel.value = String(r.interval_minutes);
+    remote.inspect(r.url, r.branch);
   }
   $("#modal").hidden = false;
   setTimeout(() => form.url.focus(), 30);
 }
+
+// ───────────────────────── Consulta da origin ─────────────────────────
+const PROVIDER_ICON = { github: "github", gitlab: "gitlab", local: "folder" };
+const remote = {
+  seq: 0,
+  timer: null,
+  info: null,
+  lastUrl: "",
+  nameTouched: false,
+  description: null,
+
+  reset() {
+    clearTimeout(this.timer);
+    this.seq++;
+    this.info = null;
+    this.lastUrl = "";
+    this.nameTouched = false;
+    this.description = null;
+    $("#remoteInfo").hidden = true;
+    this.showBranches(null);
+  },
+
+  schedule(url, delay = 600) {
+    clearTimeout(this.timer);
+    url = url.trim();
+    if (url === this.lastUrl) return;
+    if (url.length < 4 || /\s/.test(url)) {
+      this.seq++;
+      this.lastUrl = "";
+      this.info = null;
+      $("#remoteInfo").hidden = true;
+      this.showBranches(null);
+      return;
+    }
+    this.timer = setTimeout(() => this.inspect(url), delay);
+  },
+
+  async inspect(url, keepBranch) {
+    const seq = ++this.seq;
+    this.lastUrl = url;
+    const box = $("#remoteInfo");
+    box.hidden = false;
+    box.innerHTML = `<div class="ri-loading">${I.spinner} Consultando origin…</div>`;
+    let info;
+    try {
+      info = await call("inspect_remote", { url });
+    } catch (e) {
+      if (seq !== this.seq) return;
+      box.innerHTML = `<div class="ri-foot warn">${I.x}<span>${esc(e.message)}</span></div>`;
+      this.showBranches(null);
+      return;
+    }
+    if (seq !== this.seq) return; // chegou uma resposta mais nova
+    this.info = info;
+    const form = $("#repoForm");
+    if (!this.nameTouched && info.name) form.name.value = info.name;
+    if (!ui.editingId) this.description = info.description || null;
+    box.innerHTML = this.render(info);
+    const wanted = keepBranch !== undefined ? keepBranch : form.branch.value.trim() || null;
+    this.showBranches(info.branches.length ? info : null, wanted);
+  },
+
+  render(info) {
+    const icon = I[PROVIDER_ICON[info.provider]] || I.git;
+    const title = info.full_name || info.host || info.name;
+    const pills = [];
+    if (info.private === true) pills.push(`<span class="pill plain">🔒 Privado</span>`);
+    if (info.private === false) pills.push(`<span class="pill plain">Público</span>`);
+    if (info.archived) pills.push(`<span class="pill offline">Arquivado</span>`);
+    if (info.language) pills.push(`<span class="pill plain">${esc(info.language)}</span>`);
+    if (info.stars != null) pills.push(`<span class="pill plain">★ ${info.stars}</span>`);
+    if (info.forks != null) pills.push(`<span class="pill plain">${I.branch} ${info.forks} forks</span>`);
+    if (info.updated_at) pills.push(`<span class="pill plain">${I.clock} Atualizado ${timeAgo(info.updated_at)}</span>`);
+
+    let foot;
+    if (info.reachable) {
+      const n = info.branches.length;
+      foot = `<div class="ri-foot ok">${I.check}<span>Origin acessível · ${n} ${n === 1 ? "branch" : "branches"}${
+        info.default_branch ? ` · padrão: <b>${esc(info.default_branch)}</b>` : ""}${n === 0 ? " · repositório vazio" : ""}</span></div>`;
+    } else {
+      const m = (info.error || "erro desconhecido").match(/^([\s\S]*?) \[([\s\S]*)\]$/);
+      const [hint, raw] = m ? [m[1], m[2]] : [info.error || "erro desconhecido", ""];
+      foot = `<div class="ri-foot warn">${I.offline}<span><b>Não foi possível acessar a origin.</b> ${esc(hint)}
+        ${raw ? `<br><code>${esc(raw)}</code>` : ""}
+        <br>Informe a branch manualmente, se quiser. O repositório aparecerá como <b>offline</b> até a origin responder.</span></div>`;
+    }
+    if (info.registered_as && !ui.editingId) {
+      foot += `<div class="ri-foot warn">${I.copy}<span>Essa origin já está cadastrada como <b>${esc(info.registered_as)}</b>.</span></div>`;
+    }
+
+    return `
+      <div class="ri-head">
+        <div class="repo-icon">${icon}</div>
+        <div class="ri-title">
+          <div class="ri-provider">${esc(info.provider_label)}${info.host && info.provider !== "local" ? ` · ${esc(info.host)}` : ""}</div>
+          <div class="ri-name" title="${esc(title)}">${esc(title)}</div>
+        </div>
+      </div>
+      ${info.description ? `<div class="ri-desc">${esc(info.description)}</div>` : ""}
+      ${pills.length ? `<div class="ri-pills">${pills.join("")}</div>` : ""}
+      ${foot}`;
+  },
+
+  /** Com branches → select; sem → campo de texto livre (comportamento original). */
+  showBranches(info, wanted = null) {
+    const form = $("#repoForm");
+    const input = form.branch, select = form.branchSelect;
+    if (!info) {
+      select.hidden = true;
+      input.hidden = false;
+      $("#branchHint").textContent = "";
+      return;
+    }
+    const list = [...info.branches];
+    if (wanted && !list.includes(wanted)) list.push(wanted); // ex.: branch removida do remoto
+    select.innerHTML = list.map((b) => {
+      const tags = [b === info.default_branch && "padrão", !info.branches.includes(b) && "não existe no remoto"].filter(Boolean);
+      return `<option value="${esc(b)}">${esc(b)}${tags.length ? ` (${tags.join(", ")})` : ""}</option>`;
+    }).join("");
+    select.value = wanted && list.includes(wanted) ? wanted : info.default_branch || list[0];
+    select.hidden = false;
+    input.hidden = true;
+    $("#branchHint").textContent = `· ${info.branches.length} no remoto`;
+  },
+
+  selectedBranch() {
+    const form = $("#repoForm");
+    return (form.branchSelect.hidden ? form.branch.value : form.branchSelect.value).trim();
+  },
+};
 
 async function submitForm(ev) {
   ev.preventDefault();
@@ -517,7 +652,8 @@ async function submitForm(ev) {
   const body = {
     url: form.url.value.trim(),
     name: form.name.value.trim() || null,
-    branch: form.branch.value.trim(),
+    description: remote.description,
+    branch: remote.selectedBranch(),
     interval_minutes: Number(form.interval_minutes.value),
   };
   const btn = $("#submitBtn");
@@ -659,10 +795,13 @@ $$(".overlay").forEach((o) => o.addEventListener("mousedown", (e) => { if (e.tar
 
 $("#repoForm").url.addEventListener("input", (e) => {
   const form = e.target.form;
-  if (ui.editingId) return;
   const name = parseSource(e.target.value).path.split("/").pop() || "";
   form.name.placeholder = name || "Gerado a partir da URL";
+  remote.schedule(e.target.value);
 });
+$("#repoForm").url.addEventListener("paste", (e) => setTimeout(() => remote.schedule(e.target.value, 0)));
+$("#repoForm").url.addEventListener("blur", (e) => remote.schedule(e.target.value, 0));
+$("#repoForm").name.addEventListener("input", (e) => { remote.nameTouched = e.target.value.trim() !== ""; });
 
 function setQuery(q) {
   ui.query = q;

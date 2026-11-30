@@ -23,6 +23,10 @@ pub enum SyncError {
 }
 
 async fn git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
+    git_timeout(args, cwd, GIT_TIMEOUT).await
+}
+
+async fn git_timeout(args: &[&str], cwd: Option<&Path>, limit: Duration) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.args(args)
         // Nunca pedir credenciais interativamente — o processo roda em segundo plano.
@@ -38,9 +42,9 @@ async fn git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
-    let out = tokio::time::timeout(GIT_TIMEOUT, cmd.output())
+    let out = tokio::time::timeout(limit, cmd.output())
         .await
-        .map_err(|_| "git excedeu o tempo limite (10 min)".to_string())?
+        .map_err(|_| format!("git excedeu o tempo limite ({} s)", limit.as_secs()))?
         .map_err(|e| format!("falha ao executar git: {e}"))?;
 
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -56,6 +60,38 @@ async fn git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
 
 pub async fn version() -> Result<String, String> {
     git(&["--version"], None).await
+}
+
+/// Consulta o remoto sem clonar: branch padrão (HEAD) e lista de branches.
+pub async fn ls_remote(url: &str) -> Result<(Option<String>, Vec<String>), String> {
+    let out = git_timeout(
+        &["ls-remote", "--symref", url, "HEAD", "refs/heads/*"],
+        None,
+        Duration::from_secs(30),
+    )
+    .await?;
+
+    let mut default = None;
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        if let Some(rest) = line.strip_prefix("ref: ") {
+            // "ref: refs/heads/main\tHEAD"
+            if let Some((target, "HEAD")) = rest.split_once('\t') {
+                default = target.strip_prefix("refs/heads/").map(str::to_string);
+            }
+        } else if let Some((_, name)) = line.split_once('\t') {
+            if let Some(b) = name.strip_prefix("refs/heads/") {
+                branches.push(b.to_string());
+            }
+        }
+    }
+    branches.sort_by_key(|b| (Some(b) != default.as_ref(), b.to_lowercase()));
+    branches.dedup();
+    Ok((default, branches))
+}
+
+pub fn first_error_line(err: &str) -> String {
+    crate::sync::first_line(err)
 }
 
 pub async fn sync(repo: &Repo) -> Result<SyncOutcome, SyncError> {

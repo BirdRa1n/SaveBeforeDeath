@@ -168,16 +168,18 @@
 
         <label class="field">
           <span>URL da origin</span>
-          <input name="url" placeholder="https://github.com/usuario/projeto.git" required />
+          <input name="url" placeholder="https://github.com/usuario/projeto.git" required spellcheck="false" />
         </label>
+        <div class="remote-info" id="remoteInfo" hidden></div>
         <div class="field-row">
           <label class="field">
             <span>Nome</span>
             <input name="name" placeholder="Gerado a partir da URL" />
           </label>
           <label class="field">
-            <span>Branch</span>
-            <input name="branch" placeholder="Padrão do remoto" />
+            <span>Branch <small id="branchHint"></small></span>
+            <input name="branch" placeholder="Padrão do remoto" spellcheck="false" />
+            <select name="branchSelect" hidden></select>
           </label>
         </div>
         <div class="field-row">

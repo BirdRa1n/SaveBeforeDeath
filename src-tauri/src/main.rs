@@ -6,6 +6,7 @@
 
 mod commands;
 mod git;
+mod remote;
 mod store;
 mod sync;
 
@@ -74,6 +75,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::git_version,
+            commands::inspect_remote,
             commands::create_repo,
             commands::update_repo,
             commands::delete_repo,
