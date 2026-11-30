@@ -1,6 +1,6 @@
 {
   "name": "SaveBeforeDeath",
-  "id": "com.savebeforedeath.nsh-pilot",
+  "id": "com.savebeforedeath.desktop",
   "version": "0.1.0",
   "build": 1,
   "rust": ".",

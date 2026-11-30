@@ -1,12 +1,12 @@
 ﻿<#
 .SYNOPSIS
-  Define a versão do app em tauri.conf.json, Cargo.toml e Cargo.lock.
+  Define a versão do app em nsh.json, Cargo.toml e Cargo.lock.
 .EXAMPLE
-  ./.github/scripts/set-version.ps1 -Version 0.2.0
+  ./.github/scripts/set-version.ps1 -Version 1.0.0
 #>
 param(
     [Parameter(Mandatory)]
-    # O instalador .msi (WiX) só aceita pré-release numérico: 1.2.3 ou 1.2.3-1
+    # Mantido o formato numérico (1.2.3 ou 1.2.3-1): é o que o instalador aceita como versão do Windows.
     [ValidatePattern('^\d+\.\d+\.\d+(-\d+)?$')]
     [string]$Version
 )
@@ -25,9 +25,9 @@ function Update-First([string]$Path, [string]$Pattern, [string]$Replacement) {
 }
 
 Write-Host "Definindo versão $Version"
-# Primeira chave "version" do tauri.conf.json (raiz do arquivo).
-Update-First 'src-tauri/tauri.conf.json' '"version"\s*:\s*"[^"]*"' "`"version`": `"$Version`""
+# Chave "version" do nsh.json (metadados do pacote e do instalador).
+Update-First 'nsh.json' '"version"\s*:\s*"[^"]*"' "`"version`": `"$Version`""
 # Primeira linha version = "..." do Cargo.toml (seção [package]).
-Update-First 'src-tauri/Cargo.toml' '^version\s*=\s*"[^"]*"' "version = `"$Version`""
+Update-First 'Cargo.toml' '^version\s*=\s*"[^"]*"' "version = `"$Version`""
 # Entrada do próprio pacote no Cargo.lock.
-Update-First 'src-tauri/Cargo.lock' '(?<=name = "save-before-death"\r?\nversion = ")[^"]*(?=")' $Version
+Update-First 'Cargo.lock' '(?<=name = "save-before-death"\r?\nversion = ")[^"]*(?=")' $Version

@@ -37,6 +37,7 @@ pub fn shell(ui: Ui) -> impl IntoElement {
         .child(crate::dialogs::drawer(ui))
         .child(crate::dialogs::form(ui))
         .child(crate::dialogs::confirm(ui))
+        .child(crate::dialogs::git_gate(ui))
         .child(toast(ui))
 }
 
@@ -723,7 +724,7 @@ fn settings_page(ui: Ui) -> impl IntoElement {
                     small(move || {
                         let g = info.with(|i| i.git_version.clone());
                         format!(
-                            "SaveBeforeDeath {} (nsh) · {}",
+                            "SaveBeforeDeath {} · {}",
                             env!("CARGO_PKG_VERSION"),
                             if g.is_empty() { "verificando git…".to_string() } else { g }
                         )

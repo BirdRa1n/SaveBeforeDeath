@@ -1,4 +1,4 @@
-//! Estado, agendador e rotina de sincronização — porte de `src-tauri/src/sync.rs`.
+//! Estado, agendador, rotina de sincronização e os comandos da interface.
 //!
 //! A lógica é a mesma; muda só o "fio" com a interface: em vez de
 //! `AppHandle::emit("state-changed")`, um `tokio::sync::watch` que a UI escuta.
@@ -33,20 +33,20 @@ pub struct AppState {
 
 pub type Shared = Arc<AppState>;
 
-/// Estado único do processo (o equivalente ao `app.manage(state)` do Tauri).
+/// Estado único do processo.
 pub fn shared() -> Shared {
     static STATE: OnceLock<Shared> = OnceLock::new();
     STATE
         .get_or_init(|| {
+            // As mesmas pastas da versão Tauri (0.x): quem atualiza mantém os repositórios.
             let data_dir = env_path("SBD_DATA_DIR").unwrap_or_else(|| {
-                // Pasta separada do app Tauri para o piloto não disputar os mesmos JSON.
-                env_path("APPDATA").unwrap_or_else(|| PathBuf::from(".")).join("com.savebeforedeath.nsh-pilot")
+                env_path("APPDATA").unwrap_or_else(|| PathBuf::from(".")).join("com.savebeforedeath.desktop")
             });
             let default_repos_dir = env_path("SBD_REPOS_DIR").unwrap_or_else(|| {
                 env_path("USERPROFILE")
                     .map(|h| h.join("Documents"))
                     .unwrap_or_else(|| data_dir.clone())
-                    .join("SaveBeforeDeath-nsh")
+                    .join("SaveBeforeDeath")
             });
             let _ = std::fs::create_dir_all(&data_dir);
             let _ = std::fs::create_dir_all(&default_repos_dir);
@@ -98,8 +98,14 @@ impl AppState {
 }
 
 pub async fn scheduler(st: Shared) {
+    git::check().await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
+        // Sem git o app fica bloqueado; a interface refaz a verificação.
+        if !git::is_available() {
+            tokio::time::sleep(SCHEDULER_TICK).await;
+            continue;
+        }
         let due: Vec<String> = {
             let store = st.store.read().await;
             let now = Utc::now();
@@ -122,6 +128,9 @@ pub async fn scheduler(st: Shared) {
 }
 
 pub async fn sync_all(st: Shared) {
+    if !git::is_available() {
+        return;
+    }
     let ids: Vec<String> = st.store.read().await.repos.iter().filter(|r| !r.paused).map(|r| r.id.clone()).collect();
     for id in ids {
         tokio::spawn(sync_repo(st.clone(), id));
@@ -129,6 +138,9 @@ pub async fn sync_all(st: Shared) {
 }
 
 pub async fn sync_repo(st: Shared, id: String) {
+    if !git::is_available() {
+        return;
+    }
     if !st.syncing.lock().await.insert(id.clone()) {
         return;
     }
@@ -200,7 +212,7 @@ pub async fn sync_repo(st: Shared, id: String) {
     st.notify();
 }
 
-// ───────────── Comandos (porte de src-tauri/src/commands.rs) ─────────────
+// ───────────── Comandos da interface ─────────────
 
 /// Dados do formulário de cadastro/edição.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -223,6 +235,7 @@ pub async fn inspect_remote(st: Shared, url: String) -> Result<(RemoteInfo, Opti
 }
 
 pub async fn create_repo(st: Shared, input: RepoInput) -> Result<(), String> {
+    require_git()?;
     let url = input.url.trim().to_string();
     if url.is_empty() {
         return Err("Informe a URL do repositório".into());
@@ -345,7 +358,7 @@ pub async fn set_close_to_tray(st: Shared, on: bool) {
     st.notify();
 }
 
-/// Pastas que "Abrir pasta" aceita (as mesmas regras do `open_folder` do Tauri).
+/// Pastas que "Abrir pasta" aceita: só as que o app conhece.
 pub async fn known_folder(st: &Shared, path: &str) -> Result<(), String> {
     let known = st.store.read().await.repos.iter().any(|r| r.path == path)
         || Path::new(path) == st.data_dir
@@ -359,8 +372,19 @@ pub async fn known_folder(st: &Shared, path: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub async fn git_version() -> String {
-    git::version().await.unwrap_or_else(|_| "git não encontrado".into())
+/// Procura o git (inclusive nas pastas padrão de instalação). `None` = não instalado.
+pub async fn check_git() -> Option<String> {
+    git::check().await
+}
+
+pub const GIT_DOWNLOAD_URL: &str = git::DOWNLOAD_URL;
+
+fn require_git() -> Result<(), String> {
+    if git::is_available() {
+        Ok(())
+    } else {
+        Err("Git não encontrado. Instale o Git para usar o SaveBeforeDeath.".into())
+    }
 }
 
 // ───────────── Iniciar com o Windows ─────────────
@@ -370,7 +394,8 @@ pub async fn git_version() -> String {
 // valor nós mesmos, como o tauri-plugin-autostart faz.
 
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "SaveBeforeDeath (nsh)";
+/// O mesmo nome que o tauri-plugin-autostart usava: atualizar substitui a entrada antiga.
+const RUN_VALUE: &str = "SaveBeforeDeath";
 pub const MINIMIZED_ARG: &str = "--minimized";
 
 fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {

@@ -1,0 +1,62 @@
+# Compila, testa e empacota o app em todo PR (e em push no main).
+# O instalador gerado fica como artefato do run, para testar antes de uma release.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NSH_VERSION: v0.7.2
+
+jobs:
+  build:
+    name: Build, testes e instalador (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Instalar nsh ${{ env.NSH_VERSION }}
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Instalar Inno Setup 6
+        run: choco install innosetup -y --no-progress
+
+      - name: Testes (cargo test)
+        run: cargo test --locked
+
+      - name: Instalador
+        run: |
+          $version = (Get-Content nsh.json -Raw | ConvertFrom-Json).version
+          ./.github/scripts/package.ps1 -Version $version
+
+      - name: Publicar instalador como artefato
+        uses: actions/upload-artifact@v5
+        with:
+          name: SaveBeforeDeath-${{ github.sha }}
+          path: dist/*
+          retention-days: 14

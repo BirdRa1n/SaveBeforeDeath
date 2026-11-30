@@ -1,12 +1,12 @@
-# Gera uma release do SaveBeforeDeath (instaladores .exe e .msi para Windows).
+# Gera uma release do SaveBeforeDeath (instalador .exe e versão portátil .zip para Windows).
 #
 # Execução SOMENTE MANUAL: GitHub → Actions → "Release" → "Run workflow".
 # Nenhum push, tag ou PR dispara este workflow.
 #
 # O que acontece:
 #   1. Valida a versão informada e confere se a tag ainda não existe
-#   2. Atualiza a versão em tauri.conf.json, Cargo.toml e Cargo.lock
-#   3. Compila e gera os instaladores
+#   2. Atualiza a versão em nsh.json, Cargo.toml e Cargo.lock
+#   3. Compila com o nsh e gera o instalador (Inno Setup) e o .zip
 #   4. Só se o build der certo: commita a versão, cria a tag vX.Y.Z e publica a release
 #      (por padrão como RASCUNHO, para você revisar antes de publicar)
 
@@ -46,6 +46,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       TAG: v${{ inputs.version }}
+      NSH_VERSION: v0.7.2
     defaults:
       run:
         shell: pwsh
@@ -59,7 +60,7 @@ jobs:
       - name: Validar versão e branch
         run: |
           if ("${{ github.ref_type }}" -ne "branch") { throw "Rode o workflow a partir de uma branch (não de uma tag)." }
-          # O instalador .msi (WiX) só aceita pré-release numérico.
+          # A versão do Windows (instalador) só aceita pré-release numérico.
           if ($env:VERSION -notmatch '^\d+\.\d+\.\d+(-\d+)?$') {
             throw "Versão inválida: '$env:VERSION'. Use o formato 1.2.3 (ou 1.2.3-1 para pré-release)"
           }
@@ -74,35 +75,26 @@ jobs:
 
       - name: Cache do Rust
         uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
-      - name: Instalar Node (Tauri CLI)
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-
-      - name: Build dos instaladores
-        working-directory: src-tauri
-        run: npx --yes @tauri-apps/cli@2 build
-
-      - name: Coletar instaladores e checksums
+      - name: Instalar nsh ${{ env.NSH_VERSION }}
         run: |
-          $out = New-Item -ItemType Directory -Force dist
-          $bundle = "src-tauri/target/release/bundle"
-          Get-ChildItem "$bundle/nsis/*.exe", "$bundle/msi/*.msi" | Copy-Item -Destination $out
-          $files = Get-ChildItem $out -File
-          if ($files.Count -lt 2) { throw "Instaladores não encontrados em $bundle" }
-          $files | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
-          } | Set-Content "$out/SHA256SUMS.txt" -Encoding utf8
-          Get-ChildItem $out | Format-Table Name, Length
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Instalar Inno Setup 6
+        run: choco install innosetup -y --no-progress
+
+      - name: Testes
+        run: cargo test --locked
+
+      - name: Instalador e checksums
+        run: ./.github/scripts/package.ps1 -Version $env:VERSION
 
       - name: Commitar versão e criar tag
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git add nsh.json Cargo.toml Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "chore(release): $env:TAG"
@@ -122,6 +114,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $ghArgs = @("release", "create", $env:TAG, "--title", "SaveBeforeDeath $env:TAG", "--generate-notes", "--verify-tag")
+          if (Test-Path .github/release-notes.md) { $ghArgs += @("--notes-file", ".github/release-notes.md") }
           if ($env:DRAFT -eq "true") { $ghArgs += "--draft" }
           if ($env:PRERELEASE -eq "true") { $ghArgs += "--prerelease" }
           $ghArgs += (Get-ChildItem dist -File).FullName

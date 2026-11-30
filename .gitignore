@@ -1,6 +1,7 @@
-# Rust / Tauri
-/src-tauri/target
-/src-tauri/gen/schemas
+# Rust / nsh
+/target
+/.nsh
+/dist
 
 # Dados locais de teste
 /data
