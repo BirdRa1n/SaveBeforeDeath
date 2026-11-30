@@ -1,9 +1,8 @@
-//! Piloto do SaveBeforeDeath sobre o Native Shell (nsh).
+//! SaveBeforeDeath sobre o Native Shell (nsh).
 //!
-//! Escopo do piloto: lista de cards, cadastro por URL, sincronização
-//! automática (mesmo `git.rs`/`store.rs` do app Tauri), bandeja e "fechar
-//! para a bandeja". A interface é Rust puro desenhada com views nativas
-//! (Win32/Direct2D) — sem WebView e sem QuickJS.
+//! A interface é Rust puro desenhada com views nativas (Win32/Direct2D), sem
+//! WebView nem QuickJS. O backend (`store.rs`, `git.rs`, `remote.rs`) é o
+//! mesmo do app Tauri; `sync.rs` é o porte do agendador e dos comandos.
 
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/store.rs"]
@@ -11,77 +10,159 @@ mod store;
 #[allow(dead_code)]
 #[path = "../../src-tauri/src/git.rs"]
 mod git;
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/remote.rs"]
+mod remote;
+mod dialogs;
 mod sync;
+mod ui;
+mod views;
 
-use chrono::{DateTime, Local, Utc};
-use nsh_base::theme;
+use chrono::{DateTime, Utc};
 use nsh_core::desktop::WindowAttributes;
-use nsh_core::element::desktop::{
-    MenuItem, WindowRef, current_window, quit, set_tray, tray, window as app_window,
-};
-use nsh_core::element::input;
+use nsh_core::element::desktop::{MenuItem, WindowRef, current_window, quit, set_tray, tray, window as app_window};
 use nsh_core::prelude::*;
 
-use store::Status;
+use store::{Event, Repo, Status};
 
 #[native_module("savebeforedeath/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
-/// O que um card mostra: uma cópia "achatada" do `Repo`, comparável para o `each`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Repos,
+    Activity,
+    Offline,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Online,
+    Offline,
+    Error,
+    Paused,
+}
+
 #[derive(Clone, PartialEq)]
-struct Card {
-    id: String,
-    name: String,
-    url: String,
-    path: String,
-    status: Status,
-    paused: bool,
-    branch: String,
-    commit: Option<(String, String, String)>,
-    last_sync: Option<DateTime<Utc>>,
-    error: Option<String>,
+pub enum FormMode {
+    Add,
+    Edit(String),
 }
 
+/// Dados de "Configurações".
 #[derive(Clone, Default, PartialEq)]
-struct Summary {
-    total: usize,
-    offline: usize,
-    errors: usize,
-    syncing: usize,
+pub struct Info {
+    pub repos_dir: String,
+    pub default_repos_dir: String,
+    pub data_dir: String,
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub git_version: String,
 }
 
-fn snapshot(store: &store::Store) -> (Vec<Card>, Summary) {
-    let cards = store
-        .repos
-        .iter()
-        .map(|r| Card {
-            id: r.id.clone(),
-            name: r.name.clone(),
-            url: r.url.clone(),
-            path: r.path.clone(),
-            status: r.status,
-            paused: r.paused,
-            branch: r.current_branch.clone().or(r.branch.clone()).unwrap_or_else(|| "—".into()),
-            commit: r.last_commit.as_ref().map(|c| (c.short_hash.clone(), c.message.clone(), c.date.clone())),
-            last_sync: r.last_sync,
-            error: r.last_error.as_ref().map(|e| sync::first_line(e)),
-        })
-        .collect();
-    let summary = Summary {
-        total: store.repos.len(),
-        offline: store.repos.iter().filter(|r| r.remote_online == Some(false)).count(),
-        errors: store.repos.iter().filter(|r| r.status == Status::Error).count(),
-        syncing: store.repos.iter().filter(|r| r.status == Status::Syncing).count(),
-    };
-    (cards, summary)
+/// Todo o estado da interface: signals são `Copy`, então o `Ui` também.
+#[derive(Clone, Copy)]
+pub struct Ui {
+    pub repos: Signal<Vec<Repo>>,
+    pub activity: Signal<Vec<Event>>,
+    pub info: Signal<Info>,
+    pub now: Signal<DateTime<Utc>>,
+    pub view: Signal<Page>,
+    pub query: Signal<String>,
+    pub filter: Signal<Filter>,
+    pub list_layout: Signal<bool>,
+    pub drawer: Signal<Option<String>>,
+    pub form: Signal<Option<FormMode>>,
+    pub confirm: Signal<Option<String>>,
+    pub toast: Signal<Option<(String, bool)>>,
+    toast_seq: Signal<u64>,
+}
+
+impl Ui {
+    pub fn repo(&self, id: &str) -> Option<Repo> {
+        self.repos.with(|rs| rs.iter().find(|r| r.id == id).cloned())
+    }
+
+    /// Sem assinar o signal: para regiões (`dynamic`) que não devem ser
+    /// recriadas a cada sincronização (o formulário perderia o que foi digitado).
+    pub fn repo_untracked(&self, id: &str) -> Option<Repo> {
+        self.repos.with_untracked(|rs| rs.iter().find(|r| r.id == id).cloned())
+    }
+
+    pub fn toast(&self, msg: impl Into<String>, error: bool) {
+        let this = *self;
+        this.toast.set(Some((msg.into(), error)));
+        this.toast_seq.update(|n| *n += 1);
+        let seq = this.toast_seq.get_untracked();
+        // Sob a raiz: o timer não pode morrer com a região que pediu o toast.
+        in_root(|| {
+            set_timeout(std::time::Duration::from_secs(4), move || {
+                if this.toast_seq.get_untracked() == seq {
+                    this.toast.set(None);
+                }
+            });
+        });
+    }
+
+    /// Relê o store (o equivalente ao `refresh()` do app.js).
+    fn reload(&self, store: &store::Store, st: &sync::AppState, repos_dir: String) {
+        self.repos.set(store.repos.clone());
+        self.activity.set(store.activity.iter().cloned().collect());
+        let mut info = self.info.get_untracked();
+        info.repos_dir = repos_dir;
+        info.default_repos_dir = st.default_repos_dir.display().to_string();
+        info.data_dir = st.data_dir.display().to_string();
+        info.close_to_tray = store.settings.close_to_tray;
+        self.info.set(info);
+    }
+}
+
+/// Roda `f` sob o dono da raiz do app. No nsh uma task (`spawn`) ou timer
+/// termina junto com o dono atual: uma ação que fecha o próprio diálogo
+/// (`ui.confirm.set(None)`) cancelaria a task que ela acabou de criar.
+pub fn in_root<R>(f: impl FnOnce() -> R) -> R {
+    match ROOT.with(|r| r.borrow().clone()) {
+        Some(owner) if owner.is_live() => owner.run(f),
+        _ => f(),
+    }
+}
+
+/// `spawn` sob a raiz (veja [`in_root`]).
+pub fn spawn_root(fut: impl std::future::Future<Output = ()> + 'static) {
+    in_root(|| {
+        spawn(fut);
+    });
 }
 
 /// Roda um future `Send` nas threads do tokio a partir de qualquer handler.
-fn run_bg(fut: impl std::future::Future<Output = ()> + Send + 'static) {
-    spawn(async move {
+pub fn run_bg(fut: impl std::future::Future<Output = ()> + Send + 'static) {
+    spawn_root(async move {
         let _ = background(fut).await;
+    });
+}
+
+/// Roda um comando do backend e mostra o erro (ou `ok`) num toast.
+pub fn command<T: Send + 'static>(
+    ui: Ui,
+    fut: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+    ok: Option<&'static str>,
+    after: impl FnOnce(T) + 'static,
+) {
+    spawn_root(async move {
+        match background(fut).await {
+            Ok(Ok(v)) => {
+                if let Some(msg) = ok {
+                    ui.toast(msg, false);
+                }
+                after(v);
+            }
+            Ok(Err(e)) => ui.toast(e, true),
+            Err(e) => ui.toast(e.to_string(), true),
+        }
     });
 }
 
@@ -89,6 +170,10 @@ thread_local! {
     /// A janela "main". `main_window()` é o host oculto do app (não a janela),
     /// então guardamos o `current_window()` capturado ao renderizar o conteúdo.
     static MAIN: std::cell::RefCell<Option<WindowRef>> = const { std::cell::RefCell::new(None) };
+    /// A janela existe? (`--minimized` começa sem ela.)
+    static OPEN: std::cell::Cell<Option<Signal<bool>>> = const { std::cell::Cell::new(None) };
+    /// O dono da raiz (o componente `App`), para tasks que sobrevivem aos diálogos.
+    static ROOT: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
 }
 
 fn with_main(f: impl FnOnce(&WindowRef)) {
@@ -100,6 +185,12 @@ fn with_main(f: impl FnOnce(&WindowRef)) {
 }
 
 fn show_main() {
+    if let Some(open) = OPEN.with(|o| o.get()) {
+        if !open.get_untracked() {
+            open.set(true);
+            return;
+        }
+    }
     with_main(|w| {
         w.show();
         w.restore();
@@ -107,16 +198,20 @@ fn show_main() {
     });
 }
 
-fn tooltip(s: &Summary) -> String {
-    let mut tip = format!("SaveBeforeDeath — {} repositório(s)", s.total);
-    if s.syncing > 0 {
-        tip.push_str(&format!("\nSincronizando {}…", s.syncing));
+fn tooltip(repos: &[Repo]) -> String {
+    let total = repos.len();
+    let offline = repos.iter().filter(|r| r.remote_online == Some(false)).count();
+    let errors = repos.iter().filter(|r| r.status == Status::Error).count();
+    let syncing = repos.iter().filter(|r| r.status == Status::Syncing).count();
+    let mut tip = format!("SaveBeforeDeath — {total} repositório(s)");
+    if syncing > 0 {
+        tip.push_str(&format!("\nSincronizando {syncing}…"));
     }
-    if s.offline > 0 {
-        tip.push_str(&format!("\n{} offline", s.offline));
+    if offline > 0 {
+        tip.push_str(&format!("\n{offline} offline"));
     }
-    if s.errors > 0 {
-        tip.push_str(&format!("\n{} com erro", s.errors));
+    if errors > 0 {
+        tip.push_str(&format!("\n{errors} com erro"));
     }
     tip
 }
@@ -124,11 +219,31 @@ fn tooltip(s: &Summary) -> String {
 /// Raiz do app: janela principal + bandeja + agendador.
 #[component]
 pub fn App() -> impl IntoElement {
+    ROOT.with(|r| *r.borrow_mut() = Some(Owner::current()));
     let st = sync::shared();
-    let (cards0, summary0) = st.store.try_read().map(|s| snapshot(&s)).unwrap_or_default();
-    let cards = signal(cards0);
-    let summary = signal(summary0);
-    let now = signal(Utc::now());
+    let ui = Ui {
+        repos: signal(Vec::new()),
+        activity: signal(Vec::new()),
+        info: signal(Info::default()),
+        now: signal(Utc::now()),
+        view: signal(Page::Repos),
+        query: signal(String::new()),
+        filter: signal(Filter::All),
+        list_layout: signal(false),
+        drawer: signal(None),
+        form: signal(None),
+        confirm: signal(None),
+        toast: signal(None),
+        toast_seq: signal(0),
+    };
+    if let Ok(store) = st.store.try_read() {
+        let dir = store.settings.repos_dir.clone().unwrap_or_else(|| st.default_repos_dir.display().to_string());
+        ui.reload(&store, &st, dir);
+    }
+
+    // Iniciado pelo Windows (autostart) → fica só na bandeja.
+    let open = signal(!std::env::args().any(|a| a == sync::MINIMIZED_ARG));
+    OPEN.with(|o| o.set(Some(open)));
 
     // Agendador em segundo plano (threads do tokio).
     run_bg(sync::scheduler(st.clone()));
@@ -139,21 +254,29 @@ pub fn App() -> impl IntoElement {
         spawn(async move {
             let mut rx = st.subscribe();
             while rx.changed().await.is_ok() {
-                let (c, s) = snapshot(&*st.store.read().await);
-                cards.set(c);
-                summary.set(s);
+                let dir = st.repos_dir().await.display().to_string();
+                ui.reload(&*st.store.read().await, &st, dir);
             }
         });
     }
+    // Versão do git e estado do autostart (lidos fora da thread da UI).
+    spawn(async move {
+        let v = background(sync::git_version()).await.unwrap_or_default();
+        let a = blocking(sync::autostart_enabled).await.unwrap_or(false);
+        ui.info.update(|i| {
+            i.git_version = v;
+            i.autostart = a;
+        });
+    });
     // Atualiza os "há N min".
-    set_interval(std::time::Duration::from_secs(30), move || now.set(Utc::now()));
+    set_interval(std::time::Duration::from_secs(15), move || ui.now.set(Utc::now()));
 
-    // Bandeja: o tooltip segue o resumo.
+    // Bandeja: o tooltip segue os repositórios.
     effect(move || {
         let st = sync::shared();
         set_tray(
             tray()
-                .tooltip(tooltip(&summary.get()))
+                .tooltip(ui.repos.with(|r| tooltip(r)))
                 .menu([
                     MenuItem::new("Abrir SaveBeforeDeath").on_select(show_main),
                     MenuItem::new("Sincronizar tudo agora").on_select(move || run_bg(sync::sync_all(st.clone()))),
@@ -167,236 +290,24 @@ pub fn App() -> impl IntoElement {
     app_window()
         .id("main")
         .title("SaveBeforeDeath")
+        .default_size(size(px(1280.0), px(820.0)))
+        .open(open)
         .attributes({
             let mut a = WindowAttributes::default();
             a.close_on_press = Some(false);
+            a.min_size = Some(Some(size(px(860.0), px(560.0))));
             a
         })
-        // Fechar a janela só esconde: a sincronização continua na bandeja.
-        .on_close_press(|_| with_main(|w| w.hide()))
+        // Fechar a janela: esconde (continua na bandeja) ou encerra, conforme a configuração.
+        .on_close_press(move |_| {
+            if ui.info.get_untracked().close_to_tray {
+                with_main(|w| w.hide());
+            } else {
+                quit();
+            }
+        })
         .content(move || {
             MAIN.with(|m| *m.borrow_mut() = Some(current_window()));
-            page(cards, summary, now)
+            views::shell(ui)
         })
-}
-
-fn page(cards: Signal<Vec<Card>>, summary: Signal<Summary>, now: Signal<DateTime<Utc>>) -> impl IntoElement {
-    let url = signal(String::new());
-    let message = signal(Option::<String>::None);
-
-    let add = move || {
-        let value = url.get();
-        spawn(async move {
-            match background(sync::add_repo(sync::shared(), value)).await {
-                Ok(Ok(())) => {
-                    url.set(String::new());
-                    message.set(None);
-                }
-                Ok(Err(e)) => message.set(Some(e)),
-                Err(e) => message.set(Some(e.to_string())),
-            }
-        });
-    };
-
-    view()
-        .flex_1()
-        .bg(move || theme().background)
-        .text_color(move || theme().foreground)
-        .child(
-            // Cabeçalho
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .px_6()
-                .py_4()
-                .border_b_1()
-                .border_color(move || theme().border)
-                .child(
-                    view()
-                        .gap_1()
-                        .child(text("SaveBeforeDeath").text_size(px(20.0)))
-                        .child(
-                            text(move || {
-                                let s = summary.get();
-                                format!("{} repositórios · {} offline · {} com erro", s.total, s.offline, s.errors)
-                            })
-                            .text_size(px(13.0))
-                            .text_color(move || theme().muted_foreground),
-                        ),
-                )
-                .child(primary_button("Sincronizar tudo", || run_bg(sync::sync_all(sync::shared())))),
-        )
-        .child(
-            // Cadastro
-            view()
-                .px_6()
-                .pt_4()
-                .gap_2()
-                .child(
-                    view()
-                        .flex_row()
-                        .gap_2()
-                        .child(
-                            input()
-                                .flex_1()
-                                .px_3()
-                                .py_2()
-                                .rounded(px(8.0))
-                                .border_1()
-                                .border_color(move || theme().input)
-                                .value(move || url.get())
-                                .placeholder("https://github.com/dono/projeto.git")
-                                .on_change(move |v: &str| url.set(v.to_owned())),
-                        )
-                        .child(primary_button("Adicionar", add)),
-                )
-                .child(when(move || message.get().is_some(), move || {
-                    text(move || message.get().unwrap_or_default())
-                        .text_size(px(13.0))
-                        .text_color(move || theme().destructive)
-                })),
-        )
-        .child(
-            scroll().flex_1().child(
-                view()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_4()
-                    .p_6()
-                    .child(when(move || cards.with(|c| c.is_empty()), || {
-                        text("Nenhum repositório ainda. Cole a URL de uma origin acima.")
-                            .text_color(move || theme().muted_foreground)
-                    }))
-                    .child(each(move || cards.get(), |c: &Card| c.id.clone(), move |card, _| repo_card(card, now))),
-            ),
-        )
-}
-
-fn primary_button(label: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    view()
-        .px_4()
-        .py_2()
-        .rounded(px(8.0))
-        .bg(move || theme().primary)
-        .active(|s| s.opacity(0.8))
-        .on_press(on_press)
-        .child(text(label).text_size(px(14.0)).text_color(move || theme().primary_foreground))
-}
-
-fn ghost_button(label: &'static str, on_press: impl Fn() + 'static) -> impl IntoElement {
-    view()
-        .px_3()
-        .py_1()
-        .rounded(px(6.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .active(|s| s.opacity(0.6))
-        .on_press(on_press)
-        .child(text(label).text_size(px(13.0)))
-}
-
-fn status_label(c: &Card) -> (&'static str, u32) {
-    if c.paused {
-        return ("Pausado", 0x737373);
-    }
-    match c.status {
-        Status::Idle => ("Aguardando", 0x737373),
-        Status::Syncing => ("Sincronizando", 0x2563eb),
-        Status::Ok => ("Online", 0x16a34a),
-        Status::Error => ("Erro", 0xdc2626),
-        Status::Offline => ("Offline", 0xd97706),
-    }
-}
-
-fn relative(t: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
-    let Some(t) = t else { return "nunca".into() };
-    let s = (now - t).num_seconds().max(0);
-    match s {
-        0..=59 => "agora mesmo".into(),
-        60..=3599 => format!("há {} min", s / 60),
-        3600..=86_399 => format!("há {} h", s / 3600),
-        _ => t.with_timezone(&Local).format("%d/%m/%Y %H:%M").to_string(),
-    }
-}
-
-fn repo_card(card: ReadSignal<Card>, now: Signal<DateTime<Utc>>) -> impl IntoElement {
-    let muted = move || theme().muted_foreground;
-    view()
-        .w(px(330.0))
-        .p_4()
-        .gap_2()
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(text(move || card.with(|c| c.name.clone())).text_size(px(16.0)))
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            view()
-                                .w(px(8.0))
-                                .h(px(8.0))
-                                .rounded_full()
-                                .bg(move || card.with(|c| rgb(status_label(c).1))),
-                        )
-                        .child(text(move || card.with(|c| status_label(c).0)).text_size(px(12.0))),
-                ),
-        )
-        .child(text(move || card.with(|c| c.url.clone())).text_size(px(12.0)).text_color(muted))
-        .child(
-            text(move || {
-                card.with(|c| match &c.commit {
-                    Some((h, m, _)) => format!("{}  ·  {h}  {m}", c.branch),
-                    None => format!("{}  ·  sem commits ainda", c.branch),
-                })
-            })
-            .text_size(px(13.0)),
-        )
-        .child(
-            text(move || {
-                let n = now.get();
-                card.with(|c| {
-                    let commit = c
-                        .commit
-                        .as_ref()
-                        .and_then(|(_, _, d)| DateTime::parse_from_rfc3339(d).ok())
-                        .map(|d| relative(Some(d.with_timezone(&Utc)), n))
-                        .unwrap_or_else(|| "—".into());
-                    format!("Último commit {commit} · Sincronizado {}", relative(c.last_sync, n))
-                })
-            })
-            .text_size(px(12.0))
-            .text_color(muted),
-        )
-        .child(when(move || card.with(|c| c.error.is_some()), move || {
-            text(move || card.with(|c| c.error.clone().unwrap_or_default()))
-                .text_size(px(12.0))
-                .text_color(move || theme().destructive)
-        }))
-        .child(
-            view()
-                .flex_row()
-                .gap_2()
-                .pt_1()
-                .child(ghost_button("Sincronizar", move || {
-                    let id = card.with(|c| c.id.clone());
-                    run_bg(sync::sync_repo(sync::shared(), id));
-                }))
-                .child(ghost_button("Abrir pasta", move || {
-                    let path = card.with(|c| c.path.clone());
-                    spawn(async move {
-                        let _ = open_path(path).await;
-                    });
-                })),
-        )
 }

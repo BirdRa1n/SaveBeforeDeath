@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
+ureq = { version = "2", features = ["json"] }
 
 # Só a plataforma Windows: o app atual é Windows-only. Sem os recursos opcionais
 # (editor, terminal, shader…) que o template liga e o app não usa.

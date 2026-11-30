@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::git;
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
 pub struct RemoteInfo {
     /// github | gitlab | bitbucket | gitea | azure | local | git
     pub provider: String,
@@ -151,7 +151,7 @@ fn api_endpoint(provider: &str, host: Option<&str>, path: Option<&str>) -> Optio
 
 async fn fetch_api(url: Option<String>) -> Option<Value> {
     let url = url?;
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         ureq::get(&url)
             .set("User-Agent", "SaveBeforeDeath")
             .set("Accept", "application/json")

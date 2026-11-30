@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::{
     git,
+    remote::RemoteInfo,
     store::{self, Event, EventKind, Repo, Status, Store},
 };
 
@@ -199,24 +200,56 @@ pub async fn sync_repo(st: Shared, id: String) {
     st.notify();
 }
 
-/// Cadastro mínimo (só a URL), com as mesmas validações do `create_repo` do Tauri.
-pub async fn add_repo(st: Shared, url: String) -> Result<(), String> {
+// ───────────── Comandos (porte de src-tauri/src/commands.rs) ─────────────
+
+/// Dados do formulário de cadastro/edição.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepoInput {
+    pub url: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub branch: Option<String>,
+    pub path: Option<String>,
+    pub interval_minutes: u64,
+}
+
+/// Consulta a origin antes do cadastro (plataforma, branches, descrição…).
+pub async fn inspect_remote(st: Shared, url: String) -> Result<(RemoteInfo, Option<String>), String> {
     let url = url.trim().to_string();
+    validate_url(&url)?;
+    let info = crate::remote::inspect(&url).await;
+    let registered = st.store.read().await.repos.iter().find(|r| r.url == url).map(|r| r.name.clone());
+    Ok((info, registered))
+}
+
+pub async fn create_repo(st: Shared, input: RepoInput) -> Result<(), String> {
+    let url = input.url.trim().to_string();
     if url.is_empty() {
         return Err("Informe a URL do repositório".into());
     }
-    if url.starts_with('-') || url.contains(char::is_whitespace) || url.contains("::") {
-        return Err("URL inválida".into());
-    }
-    let name = store::name_from_url(&url);
+    validate_url(&url)?;
+    let name = clean(input.name).unwrap_or_else(|| store::name_from_url(&url));
+    let branch = clean(input.branch);
+    validate_branch(branch.as_deref())?;
+    let interval = input.interval_minutes.clamp(1, 7 * 24 * 60);
     let repos_dir = st.repos_dir().await;
     let id = {
         let mut store = st.store.write().await;
-        if store.repos.iter().any(|r| r.url == url && r.branch.is_none()) {
+        if store.repos.iter().any(|r| r.url == url && r.branch == branch) {
             return Err("Esse repositório já está cadastrado".into());
         }
-        let path = unique_dir(&repos_dir, &store::slug(&name), &store.repos);
-        let repo = Repo::new(name, url, None, path.display().to_string(), 15);
+        let path = match clean(input.path) {
+            Some(p) => {
+                let p = PathBuf::from(p);
+                if p.is_absolute() { p } else { repos_dir.join(p) }
+            }
+            None => unique_dir(&repos_dir, &store::slug(&name), &store.repos),
+        };
+        if store.repos.iter().any(|r| Path::new(&r.path) == path) {
+            return Err("Já existe um repositório usando essa pasta".into());
+        }
+        let mut repo = Repo::new(name, url, branch, path.display().to_string(), interval);
+        repo.description = clean(input.description);
         store.push_event(Event::new(&repo.id, &repo.name, EventKind::Added, "Repositório adicionado".into(), 0));
         let id = repo.id.clone();
         store.repos.push(repo);
@@ -226,6 +259,175 @@ pub async fn add_repo(st: Shared, url: String) -> Result<(), String> {
     st.notify();
     tokio::spawn(sync_repo(st, id));
     Ok(())
+}
+
+pub async fn update_repo(st: Shared, id: String, input: RepoInput) -> Result<(), String> {
+    {
+        let mut store = st.store.write().await;
+        let repo = store.repos.iter_mut().find(|r| r.id == id).ok_or("Repositório não encontrado")?;
+        if let Some(name) = clean(input.name) {
+            repo.name = name;
+        }
+        repo.description = clean(input.description);
+        if let Some(url) = clean(Some(input.url)) {
+            validate_url(&url)?;
+            repo.url = url;
+        }
+        let b = clean(input.branch);
+        validate_branch(b.as_deref())?;
+        repo.branch = b;
+        repo.interval_minutes = input.interval_minutes.clamp(1, 7 * 24 * 60);
+        store.save(&st.data_dir);
+    }
+    st.notify();
+    Ok(())
+}
+
+pub async fn set_paused(st: Shared, id: String, paused: bool) -> Result<(), String> {
+    {
+        let mut store = st.store.write().await;
+        let repo = store.repos.iter_mut().find(|r| r.id == id).ok_or("Repositório não encontrado")?;
+        repo.paused = paused;
+        store.save(&st.data_dir);
+    }
+    st.notify();
+    Ok(())
+}
+
+/// Remove do cadastro; com `delete_files`, apaga a cópia local (só se for um repositório git).
+pub async fn delete_repo(st: Shared, id: String, delete_files: bool) -> Result<bool, String> {
+    let removed = {
+        let mut store = st.store.write().await;
+        let idx = store.repos.iter().position(|r| r.id == id).ok_or("Repositório não encontrado")?;
+        let removed = store.repos.remove(idx);
+        store.push_event(Event::new(&removed.id, &removed.name, EventKind::Removed, "Repositório removido".into(), 0));
+        store.save(&st.data_dir);
+        removed
+    };
+    let mut files_deleted = false;
+    if delete_files {
+        let path = PathBuf::from(&removed.path);
+        if path.join(".git").exists() {
+            files_deleted = git::force_remove(&path).await;
+        }
+    }
+    st.notify();
+    Ok(files_deleted)
+}
+
+/// `None` mantém; `Some("")` volta para a pasta padrão.
+pub async fn set_repos_dir(st: Shared, dir: String) -> Result<(), String> {
+    {
+        let mut store = st.store.write().await;
+        let dir = dir.trim().to_string();
+        if dir.is_empty() {
+            store.settings.repos_dir = None;
+        } else {
+            let p = PathBuf::from(&dir);
+            if !p.is_absolute() {
+                return Err("Use um caminho absoluto".into());
+            }
+            std::fs::create_dir_all(&p).map_err(|e| format!("Não foi possível criar a pasta: {e}"))?;
+            store.settings.repos_dir = Some(dir);
+        }
+        store.save(&st.data_dir);
+    }
+    st.notify();
+    Ok(())
+}
+
+pub async fn set_close_to_tray(st: Shared, on: bool) {
+    {
+        let mut store = st.store.write().await;
+        store.settings.close_to_tray = on;
+        store.save(&st.data_dir);
+    }
+    st.notify();
+}
+
+/// Pastas que "Abrir pasta" aceita (as mesmas regras do `open_folder` do Tauri).
+pub async fn known_folder(st: &Shared, path: &str) -> Result<(), String> {
+    let known = st.store.read().await.repos.iter().any(|r| r.path == path)
+        || Path::new(path) == st.data_dir
+        || Path::new(path) == st.repos_dir().await;
+    if !known {
+        return Err("Pasta desconhecida".into());
+    }
+    if !Path::new(path).exists() {
+        return Err("A pasta ainda não existe".into());
+    }
+    Ok(())
+}
+
+pub async fn git_version() -> String {
+    git::version().await.unwrap_or_else(|_| "git não encontrado".into())
+}
+
+// ───────────── Iniciar com o Windows ─────────────
+//
+// O `set_launch_at_login` do nsh grava no `Run` só o caminho do executável,
+// sem argumentos — não dá para iniciar com `--minimized`. Então gravamos o
+// valor nós mesmos, como o tauri-plugin-autostart faz.
+
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "SaveBeforeDeath (nsh)";
+pub const MINIMIZED_ARG: &str = "--minimized";
+
+fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {
+    let mut cmd = std::process::Command::new("reg");
+    cmd.args(args).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd.output()
+}
+
+pub fn autostart_enabled() -> bool {
+    let Ok(exe) = std::env::current_exe() else { return false };
+    reg(&["query", RUN_KEY, "/v", RUN_VALUE])
+        .map(|o| o.status.success() && String::from_utf8_lossy(&o.stdout).contains(&*exe.to_string_lossy()))
+        .unwrap_or(false)
+}
+
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let out = if on {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let command = format!("\"{}\" {MINIMIZED_ARG}", exe.display());
+        reg(&["add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &command, "/f"])
+    } else {
+        reg(&["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
+    }
+    .map_err(|e| e.to_string())?;
+    if out.status.success() || !on {
+        Ok(())
+    } else {
+        Err(format!(
+            "Não foi possível alterar a inicialização automática: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+fn clean(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn validate_url(url: &str) -> Result<(), String> {
+    if url.starts_with('-') || url.contains(char::is_whitespace) || url.contains("::") {
+        return Err("URL inválida".into());
+    }
+    Ok(())
+}
+
+fn validate_branch(b: Option<&str>) -> Result<(), String> {
+    match b {
+        Some(b) if b.starts_with('-') || b.contains(char::is_whitespace) || b.contains("..") => {
+            Err("Branch inválida".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 fn unique_dir(root: &Path, base: &str, repos: &[Repo]) -> PathBuf {
