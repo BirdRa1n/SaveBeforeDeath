@@ -1,0 +1,12 @@
+{
+  "name": "SaveBeforeDeath",
+  "id": "com.savebeforedeath.nsh-pilot",
+  "version": "0.1.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App",
+  "singleInstance": true,
+  "application": {
+    "quitMode": "explicit"
+  }
+}

@@ -1,0 +1,313 @@
+//! SaveBeforeDeath sobre o Native Shell (nsh).
+//!
+//! A interface é Rust puro desenhada com views nativas (Win32/Direct2D), sem
+//! WebView nem QuickJS. O backend (`store.rs`, `git.rs`, `remote.rs`) é o
+//! mesmo do app Tauri; `sync.rs` é o porte do agendador e dos comandos.
+
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/store.rs"]
+mod store;
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/git.rs"]
+mod git;
+#[allow(dead_code)]
+#[path = "../../src-tauri/src/remote.rs"]
+mod remote;
+mod dialogs;
+mod sync;
+mod ui;
+mod views;
+
+use chrono::{DateTime, Utc};
+use nsh_core::desktop::WindowAttributes;
+use nsh_core::element::desktop::{MenuItem, WindowRef, current_window, quit, set_tray, tray, window as app_window};
+use nsh_core::prelude::*;
+
+use store::{Event, Repo, Status};
+
+#[native_module("savebeforedeath/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Repos,
+    Activity,
+    Offline,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Online,
+    Offline,
+    Error,
+    Paused,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum FormMode {
+    Add,
+    Edit(String),
+}
+
+/// Dados de "Configurações".
+#[derive(Clone, Default, PartialEq)]
+pub struct Info {
+    pub repos_dir: String,
+    pub default_repos_dir: String,
+    pub data_dir: String,
+    pub close_to_tray: bool,
+    pub autostart: bool,
+    pub git_version: String,
+}
+
+/// Todo o estado da interface: signals são `Copy`, então o `Ui` também.
+#[derive(Clone, Copy)]
+pub struct Ui {
+    pub repos: Signal<Vec<Repo>>,
+    pub activity: Signal<Vec<Event>>,
+    pub info: Signal<Info>,
+    pub now: Signal<DateTime<Utc>>,
+    pub view: Signal<Page>,
+    pub query: Signal<String>,
+    pub filter: Signal<Filter>,
+    pub list_layout: Signal<bool>,
+    pub drawer: Signal<Option<String>>,
+    pub form: Signal<Option<FormMode>>,
+    pub confirm: Signal<Option<String>>,
+    pub toast: Signal<Option<(String, bool)>>,
+    toast_seq: Signal<u64>,
+}
+
+impl Ui {
+    pub fn repo(&self, id: &str) -> Option<Repo> {
+        self.repos.with(|rs| rs.iter().find(|r| r.id == id).cloned())
+    }
+
+    /// Sem assinar o signal: para regiões (`dynamic`) que não devem ser
+    /// recriadas a cada sincronização (o formulário perderia o que foi digitado).
+    pub fn repo_untracked(&self, id: &str) -> Option<Repo> {
+        self.repos.with_untracked(|rs| rs.iter().find(|r| r.id == id).cloned())
+    }
+
+    pub fn toast(&self, msg: impl Into<String>, error: bool) {
+        let this = *self;
+        this.toast.set(Some((msg.into(), error)));
+        this.toast_seq.update(|n| *n += 1);
+        let seq = this.toast_seq.get_untracked();
+        // Sob a raiz: o timer não pode morrer com a região que pediu o toast.
+        in_root(|| {
+            set_timeout(std::time::Duration::from_secs(4), move || {
+                if this.toast_seq.get_untracked() == seq {
+                    this.toast.set(None);
+                }
+            });
+        });
+    }
+
+    /// Relê o store (o equivalente ao `refresh()` do app.js).
+    fn reload(&self, store: &store::Store, st: &sync::AppState, repos_dir: String) {
+        self.repos.set(store.repos.clone());
+        self.activity.set(store.activity.iter().cloned().collect());
+        let mut info = self.info.get_untracked();
+        info.repos_dir = repos_dir;
+        info.default_repos_dir = st.default_repos_dir.display().to_string();
+        info.data_dir = st.data_dir.display().to_string();
+        info.close_to_tray = store.settings.close_to_tray;
+        self.info.set(info);
+    }
+}
+
+/// Roda `f` sob o dono da raiz do app. No nsh uma task (`spawn`) ou timer
+/// termina junto com o dono atual: uma ação que fecha o próprio diálogo
+/// (`ui.confirm.set(None)`) cancelaria a task que ela acabou de criar.
+pub fn in_root<R>(f: impl FnOnce() -> R) -> R {
+    match ROOT.with(|r| r.borrow().clone()) {
+        Some(owner) if owner.is_live() => owner.run(f),
+        _ => f(),
+    }
+}
+
+/// `spawn` sob a raiz (veja [`in_root`]).
+pub fn spawn_root(fut: impl std::future::Future<Output = ()> + 'static) {
+    in_root(|| {
+        spawn(fut);
+    });
+}
+
+/// Roda um future `Send` nas threads do tokio a partir de qualquer handler.
+pub fn run_bg(fut: impl std::future::Future<Output = ()> + Send + 'static) {
+    spawn_root(async move {
+        let _ = background(fut).await;
+    });
+}
+
+/// Roda um comando do backend e mostra o erro (ou `ok`) num toast.
+pub fn command<T: Send + 'static>(
+    ui: Ui,
+    fut: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+    ok: Option<&'static str>,
+    after: impl FnOnce(T) + 'static,
+) {
+    spawn_root(async move {
+        match background(fut).await {
+            Ok(Ok(v)) => {
+                if let Some(msg) = ok {
+                    ui.toast(msg, false);
+                }
+                after(v);
+            }
+            Ok(Err(e)) => ui.toast(e, true),
+            Err(e) => ui.toast(e.to_string(), true),
+        }
+    });
+}
+
+thread_local! {
+    /// A janela "main". `main_window()` é o host oculto do app (não a janela),
+    /// então guardamos o `current_window()` capturado ao renderizar o conteúdo.
+    static MAIN: std::cell::RefCell<Option<WindowRef>> = const { std::cell::RefCell::new(None) };
+    /// A janela existe? (`--minimized` começa sem ela.)
+    static OPEN: std::cell::Cell<Option<Signal<bool>>> = const { std::cell::Cell::new(None) };
+    /// O dono da raiz (o componente `App`), para tasks que sobrevivem aos diálogos.
+    static ROOT: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
+}
+
+fn with_main(f: impl FnOnce(&WindowRef)) {
+    MAIN.with(|m| {
+        if let Some(w) = m.borrow().as_ref() {
+            f(w)
+        }
+    });
+}
+
+fn show_main() {
+    if let Some(open) = OPEN.with(|o| o.get()) {
+        if !open.get_untracked() {
+            open.set(true);
+            return;
+        }
+    }
+    with_main(|w| {
+        w.show();
+        w.restore();
+        w.focus();
+    });
+}
+
+fn tooltip(repos: &[Repo]) -> String {
+    let total = repos.len();
+    let offline = repos.iter().filter(|r| r.remote_online == Some(false)).count();
+    let errors = repos.iter().filter(|r| r.status == Status::Error).count();
+    let syncing = repos.iter().filter(|r| r.status == Status::Syncing).count();
+    let mut tip = format!("SaveBeforeDeath — {total} repositório(s)");
+    if syncing > 0 {
+        tip.push_str(&format!("\nSincronizando {syncing}…"));
+    }
+    if offline > 0 {
+        tip.push_str(&format!("\n{offline} offline"));
+    }
+    if errors > 0 {
+        tip.push_str(&format!("\n{errors} com erro"));
+    }
+    tip
+}
+
+/// Raiz do app: janela principal + bandeja + agendador.
+#[component]
+pub fn App() -> impl IntoElement {
+    ROOT.with(|r| *r.borrow_mut() = Some(Owner::current()));
+    let st = sync::shared();
+    let ui = Ui {
+        repos: signal(Vec::new()),
+        activity: signal(Vec::new()),
+        info: signal(Info::default()),
+        now: signal(Utc::now()),
+        view: signal(Page::Repos),
+        query: signal(String::new()),
+        filter: signal(Filter::All),
+        list_layout: signal(false),
+        drawer: signal(None),
+        form: signal(None),
+        confirm: signal(None),
+        toast: signal(None),
+        toast_seq: signal(0),
+    };
+    if let Ok(store) = st.store.try_read() {
+        let dir = store.settings.repos_dir.clone().unwrap_or_else(|| st.default_repos_dir.display().to_string());
+        ui.reload(&store, &st, dir);
+    }
+
+    // Iniciado pelo Windows (autostart) → fica só na bandeja.
+    let open = signal(!std::env::args().any(|a| a == sync::MINIMIZED_ARG));
+    OPEN.with(|o| o.set(Some(open)));
+
+    // Agendador em segundo plano (threads do tokio).
+    run_bg(sync::scheduler(st.clone()));
+
+    // "state-changed": relê o store sempre que o backend avisa.
+    {
+        let st = st.clone();
+        spawn(async move {
+            let mut rx = st.subscribe();
+            while rx.changed().await.is_ok() {
+                let dir = st.repos_dir().await.display().to_string();
+                ui.reload(&*st.store.read().await, &st, dir);
+            }
+        });
+    }
+    // Versão do git e estado do autostart (lidos fora da thread da UI).
+    spawn(async move {
+        let v = background(sync::git_version()).await.unwrap_or_default();
+        let a = blocking(sync::autostart_enabled).await.unwrap_or(false);
+        ui.info.update(|i| {
+            i.git_version = v;
+            i.autostart = a;
+        });
+    });
+    // Atualiza os "há N min".
+    set_interval(std::time::Duration::from_secs(15), move || ui.now.set(Utc::now()));
+
+    // Bandeja: o tooltip segue os repositórios.
+    effect(move || {
+        let st = sync::shared();
+        set_tray(
+            tray()
+                .tooltip(ui.repos.with(|r| tooltip(r)))
+                .menu([
+                    MenuItem::new("Abrir SaveBeforeDeath").on_select(show_main),
+                    MenuItem::new("Sincronizar tudo agora").on_select(move || run_bg(sync::sync_all(st.clone()))),
+                    MenuItem::separator(),
+                    MenuItem::new("Sair").on_select(quit),
+                ])
+                .on_click(|_| show_main()),
+        );
+    });
+
+    app_window()
+        .id("main")
+        .title("SaveBeforeDeath")
+        .default_size(size(px(1280.0), px(820.0)))
+        .open(open)
+        .attributes({
+            let mut a = WindowAttributes::default();
+            a.close_on_press = Some(false);
+            a.min_size = Some(Some(size(px(860.0), px(560.0))));
+            a
+        })
+        // Fechar a janela: esconde (continua na bandeja) ou encerra, conforme a configuração.
+        .on_close_press(move |_| {
+            if ui.info.get_untracked().close_to_tray {
+                with_main(|w| w.hide());
+            } else {
+                quit();
+            }
+        })
+        .content(move || {
+            MAIN.with(|m| *m.borrow_mut() = Some(current_window()));
+            views::shell(ui)
+        })
+}

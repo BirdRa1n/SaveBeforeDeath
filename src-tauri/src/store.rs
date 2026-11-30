@@ -22,7 +22,7 @@ pub enum Status {
     Offline,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CommitInfo {
     pub hash: String,
     pub short_hash: String,
@@ -31,7 +31,7 @@ pub struct CommitInfo {
     pub date: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Repo {
     pub id: String,
     pub name: String,
@@ -112,7 +112,7 @@ impl Repo {
     }
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EventKind {
     Added,
@@ -123,7 +123,7 @@ pub enum EventKind {
     Offline,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub id: String,
     pub repo_id: String,
@@ -149,7 +149,7 @@ impl Event {
 }
 
 /// Preferências do usuário (`settings.json`).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// Pasta onde novos repositórios são clonados. `None` = padrão (Documentos\SaveBeforeDeath).
     #[serde(default)]
