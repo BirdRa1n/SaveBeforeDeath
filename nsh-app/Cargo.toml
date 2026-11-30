@@ -1,7 +1,7 @@
 [package]
 name = "nsh-app-savebeforedeath"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 publish = false
 description = "Piloto: SaveBeforeDeath sobre o Native Shell (nsh) em vez do Tauri."
 
