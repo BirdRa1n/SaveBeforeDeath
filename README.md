@@ -51,7 +51,7 @@ Os instaladores ficam em `src-tauri/target/release/bundle/`.
 
 | Variável         | Padrão                                   |
 | ---------------- | ---------------------------------------- |
-| `SBD_DATA_DIR`   | `%APPDATA%\com.savebeforedeath.app`      |
+| `SBD_DATA_DIR`   | `%APPDATA%\com.savebeforedeath.desktop`  |
 | `SBD_REPOS_DIR`  | `Documentos\SaveBeforeDeath`             |
 
 ## Estrutura
