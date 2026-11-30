@@ -1,0 +1,146 @@
+# Gera uma release do SaveBeforeDeath (instaladores .exe e .msi para Windows).
+#
+# Execução SOMENTE MANUAL: GitHub → Actions → "Release" → "Run workflow".
+# Nenhum push, tag ou PR dispara este workflow.
+#
+# O que acontece:
+#   1. Valida a versão informada e confere se a tag ainda não existe
+#   2. Atualiza a versão em tauri.conf.json, Cargo.toml e Cargo.lock
+#   3. Compila e gera os instaladores
+#   4. Só se o build der certo: commita a versão, cria a tag vX.Y.Z e publica a release
+#      (por padrão como RASCUNHO, para você revisar antes de publicar)
+
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão a publicar (ex.: 0.2.0 ou 0.2.0-1 — sem o 'v')"
+        required: true
+        type: string
+      draft:
+        description: "Criar como rascunho (revisar e publicar manualmente depois)"
+        required: true
+        type: boolean
+        default: true
+      prerelease:
+        description: "Marcar como pré-release"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+# Nunca duas releases ao mesmo tempo.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build e release (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: v${{ inputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validar versão e branch
+        run: |
+          if ("${{ github.ref_type }}" -ne "branch") { throw "Rode o workflow a partir de uma branch (não de uma tag)." }
+          # O instalador .msi (WiX) só aceita pré-release numérico.
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+(-\d+)?$') {
+            throw "Versão inválida: '$env:VERSION'. Use o formato 1.2.3 (ou 1.2.3-1 para pré-release)"
+          }
+          if (git ls-remote --tags origin "refs/tags/$env:TAG") { throw "A tag $env:TAG já existe." }
+          Write-Host "Publicando $env:TAG a partir de ${{ github.ref_name }} ($(git rev-parse --short HEAD))"
+
+      - name: Atualizar versão nos arquivos
+        run: ./.github/scripts/set-version.ps1 -Version $env:VERSION
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Instalar Node (Tauri CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Build dos instaladores
+        working-directory: src-tauri
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Coletar instaladores e checksums
+        run: |
+          $out = New-Item -ItemType Directory -Force dist
+          $bundle = "src-tauri/target/release/bundle"
+          Get-ChildItem "$bundle/nsis/*.exe", "$bundle/msi/*.msi" | Copy-Item -Destination $out
+          $files = Get-ChildItem $out -File
+          if ($files.Count -lt 2) { throw "Instaladores não encontrados em $bundle" }
+          $files | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content "$out/SHA256SUMS.txt" -Encoding utf8
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Commitar versão e criar tag
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "chore(release): $env:TAG"
+            git push origin "HEAD:${{ github.ref_name }}"
+            if ($LASTEXITCODE -ne 0) { throw "Não foi possível enviar o commit de versão (a branch mudou durante o build?)." }
+          } else {
+            Write-Host "Versão já estava em $env:VERSION; nenhum commit necessário."
+          }
+          git tag -a $env:TAG -m "SaveBeforeDeath $env:TAG"
+          git push origin $env:TAG
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao enviar a tag $env:TAG" }
+
+      - name: Criar release no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          $ghArgs = @("release", "create", $env:TAG, "--title", "SaveBeforeDeath $env:TAG", "--generate-notes", "--verify-tag")
+          if ($env:DRAFT -eq "true") { $ghArgs += "--draft" }
+          if ($env:PRERELEASE -eq "true") { $ghArgs += "--prerelease" }
+          $ghArgs += (Get-ChildItem dist -File).FullName
+          gh @ghArgs
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao criar a release" }
+
+      - name: Resumo
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          $url = gh release view $env:TAG --json url -q .url
+          $state = if ($env:DRAFT -eq "true") { "rascunho — revise e clique em **Publish release**" } else { "publicada" }
+          @"
+          ## SaveBeforeDeath $env:TAG
+          Release $state: $url
+
+          | Arquivo | Tamanho |
+          |---|---|
+          $((Get-ChildItem dist -File | ForEach-Object { "| $($_.Name) | $([math]::Round($_.Length / 1MB, 2)) MB |" }) -join "`n")
+          "@ | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8

@@ -47,6 +47,27 @@ cargo tauri build
 
 Os instaladores ficam em `src-tauri/target/release/bundle/`.
 
+## Releases
+
+As releases são geradas pelo GitHub Actions **apenas manualmente**: nenhum push, tag ou PR dispara o build.
+
+1. No GitHub, abra **Actions → Release → Run workflow**
+2. Escolha a branch (normalmente `main`) e informe:
+   - **Versão**: `0.2.0` (sem o `v`). Para pré-release use sufixo numérico, ex.: `0.2.0-1` (o instalador `.msi` não aceita `-beta`)
+   - **Rascunho**: marcado por padrão. A release fica como rascunho para você revisar as notas e publicar
+   - **Pré-release**: marca a release como pré-lançamento
+3. O workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
+   - valida a versão e confere que a tag ainda não existe
+   - atualiza a versão em `tauri.conf.json`, `Cargo.toml` e `Cargo.lock`
+   - compila e gera `SaveBeforeDeath_<versão>_x64-setup.exe`, o `.msi` e um `SHA256SUMS.txt`
+   - **só se o build der certo**: commita `chore(release): vX.Y.Z`, cria a tag `vX.Y.Z` e cria a release com notas geradas a partir dos commits
+
+Para mudar a versão localmente sem publicar:
+
+```powershell
+./.github/scripts/set-version.ps1 -Version 0.2.0
+```
+
 ### Variáveis de ambiente (opcionais, úteis para testes)
 
 | Variável         | Padrão                                   |
