@@ -267,6 +267,13 @@ kbd {
 /* ───────── Modal ───────── */
 .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, .7); display: grid; place-items: center; z-index: 100; padding: 16px; animation: fade .15s; }
 @keyframes fade { from { opacity: 0; } }
+
+/* Bloqueio quando o git não está instalado: cobre tudo e não fecha com Esc/clique. */
+.git-gate { position: fixed; inset: 0; background: rgba(0, 0, 0, .85); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 1000; padding: 16px; animation: fade .15s; }
+.git-gate-icon { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; background: var(--amber-bg); color: var(--amber); margin-bottom: 14px; }
+.git-gate-icon svg { width: 22px; height: 22px; }
+.git-gate-steps { margin: 0 0 4px; padding-left: 20px; color: var(--text-2); display: grid; gap: 6px; }
+.git-gate-steps b { color: var(--text); }
 .modal { width: min(560px, 100%); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--bg-2); overflow: hidden; }
 .modal-body { padding: 24px; }
 .modal h3 { margin: 0 0 6px; font-size: 20px; font-weight: 600; }

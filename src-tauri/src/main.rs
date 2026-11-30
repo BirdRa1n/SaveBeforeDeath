@@ -75,6 +75,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::git_version,
+            commands::check_git,
+            commands::open_git_download,
             commands::inspect_remote,
             commands::create_repo,
             commands::update_repo,

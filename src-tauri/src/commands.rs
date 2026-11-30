@@ -40,6 +40,23 @@ pub async fn git_version() -> CmdResult<String> {
     git::version().await
 }
 
+/// Verifica se o git está instalado. Sem ele a interface bloqueia o uso.
+#[tauri::command]
+pub async fn check_git() -> CmdResult<Value> {
+    let version = git::check().await;
+    Ok(json!({
+        "installed": version.is_some(),
+        "version": version,
+        "download_url": git::DOWNLOAD_URL,
+    }))
+}
+
+/// Abre a página de download do Git no navegador padrão.
+#[tauri::command]
+pub async fn open_git_download(app: AppHandle) -> CmdResult<()> {
+    app.opener().open_url(git::DOWNLOAD_URL, None::<&str>).map_err(|e| e.to_string())
+}
+
 /// Consulta a origin antes do cadastro (plataforma, branches, descrição…).
 #[tauri::command]
 pub async fn inspect_remote(state: State<'_, Shared>, url: String) -> CmdResult<Value> {
@@ -64,6 +81,7 @@ pub struct CreateRepo {
 
 #[tauri::command]
 pub async fn create_repo(app: AppHandle, state: State<'_, Shared>, input: CreateRepo) -> CmdResult<Repo> {
+    require_git()?;
     let url = input.url.trim().to_string();
     if url.is_empty() {
         return Err("Informe a URL do repositório".into());
@@ -171,6 +189,7 @@ pub async fn delete_repo(app: AppHandle, state: State<'_, Shared>, id: String, d
 
 #[tauri::command]
 pub async fn sync_repo(app: AppHandle, state: State<'_, Shared>, id: String) -> CmdResult<()> {
+    require_git()?;
     if !state.store.read().await.repos.iter().any(|r| r.id == id) {
         return Err("Repositório não encontrado".into());
     }
@@ -180,6 +199,7 @@ pub async fn sync_repo(app: AppHandle, state: State<'_, Shared>, id: String) -> 
 
 #[tauri::command]
 pub async fn sync_all(app: AppHandle) -> CmdResult<usize> {
+    require_git()?;
     Ok(sync::sync_all(&app).await)
 }
 
@@ -254,6 +274,14 @@ pub async fn set_settings(app: AppHandle, state: State<'_, Shared>, input: Setti
 }
 
 // ───────────────────────── helpers ─────────────────────────
+
+fn require_git() -> CmdResult<()> {
+    if git::is_available() {
+        Ok(())
+    } else {
+        Err("Git não encontrado. Instale o Git para usar o SaveBeforeDeath.".into())
+    }
+}
 
 fn clean(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())

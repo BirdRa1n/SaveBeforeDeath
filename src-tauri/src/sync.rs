@@ -84,8 +84,14 @@ pub async fn notify(app: &AppHandle) {
 }
 
 pub async fn scheduler(app: AppHandle) {
+    git::check().await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     loop {
+        // Sem git o app fica bloqueado; a interface refaz a verificação.
+        if !git::is_available() {
+            tokio::time::sleep(SCHEDULER_TICK).await;
+            continue;
+        }
         let due: Vec<String> = {
             let st = state(&app);
             let store = st.store.read().await;
@@ -109,6 +115,9 @@ pub async fn scheduler(app: AppHandle) {
 }
 
 pub async fn sync_repo(app: AppHandle, id: String) {
+    if !git::is_available() {
+        return;
+    }
     let st = state(&app);
     if !st.syncing.lock().await.insert(id.clone()) {
         return; // já está sincronizando
@@ -187,6 +196,9 @@ pub async fn sync_repo(app: AppHandle, id: String) {
 }
 
 pub async fn sync_all(app: &AppHandle) -> usize {
+    if !git::is_available() {
+        return 0;
+    }
     let ids: Vec<String> =
         state(app).store.read().await.repos.iter().filter(|r| !r.paused).map(|r| r.id.clone()).collect();
     let n = ids.len();

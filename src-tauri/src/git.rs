@@ -1,6 +1,13 @@
 //! Execução dos comandos `git`. Usa sempre lista de argumentos (sem shell).
 
-use std::{path::Path, process::Stdio, time::Duration};
+#[cfg(windows)]
+use std::path::PathBuf;
+use std::{
+    path::Path,
+    process::Stdio,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use tokio::process::Command;
 
@@ -60,6 +67,55 @@ async fn git_timeout(args: &[&str], cwd: Option<&Path>, limit: Duration) -> Resu
 
 pub async fn version() -> Result<String, String> {
     git(&["--version"], None).await
+}
+
+/// Página oficial de download do Git.
+pub const DOWNLOAD_URL: &str = "https://git-scm.com/downloads";
+
+/// Se o git foi encontrado na última verificação. Sem git o app fica bloqueado.
+static AVAILABLE: AtomicBool = AtomicBool::new(false);
+
+pub fn is_available() -> bool {
+    AVAILABLE.load(Ordering::Relaxed)
+}
+
+/// Procura o git no sistema e guarda o resultado. Devolve a versão encontrada.
+pub async fn check() -> Option<String> {
+    let mut found = version().await.ok();
+    if found.is_none() && add_known_install_to_path() {
+        found = version().await.ok();
+    }
+    AVAILABLE.store(found.is_some(), Ordering::Relaxed);
+    found
+}
+
+/// O instalador do Git altera o PATH do sistema, mas um processo que já estava
+/// aberto continua com o PATH antigo. Procura nas pastas padrão de instalação
+/// para que "Verificar novamente" funcione sem reiniciar o app.
+fn add_known_install_to_path() -> bool {
+    #[cfg(windows)]
+    {
+        let mut candidates = Vec::new();
+        for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
+            if let Some(base) = std::env::var_os(var) {
+                candidates.push(PathBuf::from(base).join("Git").join("cmd"));
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(PathBuf::from(local).join("Programs").join("Git").join("cmd"));
+        }
+        if let Some(dir) = candidates.into_iter().find(|d| d.join("git.exe").is_file()) {
+            let mut paths = vec![dir];
+            if let Some(current) = std::env::var_os("PATH") {
+                paths.extend(std::env::split_paths(&current));
+            }
+            if let Ok(joined) = std::env::join_paths(paths) {
+                std::env::set_var("PATH", joined);
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Consulta o remoto sem clonar: branch padrão (HEAD) e lista de branches.

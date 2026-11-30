@@ -236,6 +236,29 @@
   <!-- Menu flutuante dos cards -->
   <div class="menu floating" id="cardMenu" hidden></div>
 
+  <!-- ───────── Bloqueio: git não encontrado ───────── -->
+  <div class="git-gate" id="gitGate" role="alertdialog" aria-modal="true" aria-labelledby="gitGateTitle" hidden>
+    <div class="modal">
+      <div class="modal-body">
+        <div class="git-gate-icon">
+          <svg viewBox="0 0 16 16"><path d="M8 1.5 14.5 8 8 14.5 1.5 8z"/><path d="M8 5v3.5M8 11h.01"/></svg>
+        </div>
+        <h3 id="gitGateTitle">Git não encontrado</h3>
+        <p class="modal-sub">O SaveBeforeDeath usa o <b>Git</b> instalado no seu computador para clonar e atualizar os repositórios. Não encontramos o Git neste sistema, então o app fica bloqueado até ele ser instalado.</p>
+        <ol class="git-gate-steps">
+          <li>Baixe e instale o Git pelo site oficial: <code>git-scm.com/downloads</code></li>
+          <li>Conclua a instalação mantendo as opções padrão.</li>
+          <li>Volte aqui e clique em <b>Verificar novamente</b>.</li>
+        </ol>
+        <p class="form-error" id="gitGateError" hidden></p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="btn" id="gitGateRetry">Verificar novamente</button>
+        <button type="button" class="btn btn-white" id="gitGateDownload">Baixar o Git</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toasts" id="toasts"></div>
 
   <script src="app.js"></script>

@@ -814,6 +814,7 @@ $("#search").addEventListener("input", (e) => setQuery(e.target.value));
 $("#find").addEventListener("input", (e) => setQuery(e.target.value));
 
 document.addEventListener("keydown", (e) => {
+  if (gitGate.blocked) { if (e.key !== "Tab") e.preventDefault(); return; }
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
   if (e.key === "Escape") {
     closeMenus();
@@ -833,6 +834,53 @@ window.addEventListener("hashchange", () => setView(location.hash.slice(1) || "r
 setInterval(() => { if (!$("#modal").hidden || !$("#confirm").hidden) return; render(); }, 20000);
 // Sem menu de contexto do navegador dentro do app (exceto em campos de texto).
 document.addEventListener("contextmenu", (e) => { if (!e.target.closest("input, textarea, pre, code")) e.preventDefault(); });
+
+// ───────────────────────── Git obrigatório ─────────────────────────
+// Sem o git instalado nada funciona: a interface fica bloqueada com instruções.
+const gitGate = {
+  blocked: false,
+  checking: false,
+  async check(manual = false) {
+    if (!tauri || this.checking) return;
+    this.checking = true;
+    const retry = $("#gitGateRetry");
+    retry.disabled = true;
+    retry.textContent = "Verificando…";
+    let res;
+    try { res = await call("check_git"); } catch { res = { installed: false }; }
+    this.checking = false;
+    retry.disabled = false;
+    retry.textContent = "Verificar novamente";
+    this.set(!res.installed);
+    if (res.installed) {
+      gitVersion = res.version || gitVersion;
+      if (manual) toast("Git encontrado. Tudo pronto!");
+      refresh();
+    } else {
+      const err = $("#gitGateError");
+      err.hidden = !manual;
+      err.textContent = "O Git ainda não foi encontrado. Se acabou de instalar, aguarde a instalação terminar ou reinicie o SaveBeforeDeath.";
+    }
+  },
+  set(blocked) {
+    this.blocked = blocked;
+    $("#gitGate").hidden = !blocked;
+    $(".app").inert = blocked;
+    if (blocked) {
+      $$(".overlay").forEach((o) => { o.hidden = true; });
+      if (ui.drawerId) closeDrawer();
+      closeMenus();
+      $("#gitGateDownload").focus();
+    }
+  },
+};
+$("#gitGateRetry").addEventListener("click", () => gitGate.check(true));
+$("#gitGateDownload").addEventListener("click", async () => {
+  try { await call("open_git_download"); } catch (e) { toast(e.message, "error"); }
+});
+// Ao voltar do instalador do Git, verifica de novo automaticamente.
+window.addEventListener("focus", () => { if (gitGate.blocked) gitGate.check(); });
+gitGate.check();
 
 setView(["repos", "activity", "offline", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "repos");
 refresh();
