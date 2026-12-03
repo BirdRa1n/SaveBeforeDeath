@@ -1,14 +1,13 @@
-# Gera uma release do SaveBeforeDeath:
-#   - Windows: instaladores .exe (NSIS) e .msi
-#   - Linux:   .AppImage, .deb e .rpm
+# Gera uma release do SaveBeforeDeath (instalador .exe e versão portátil .zip para Windows).
 #
 # Execução SOMENTE MANUAL: GitHub → Actions → "Release" → "Run workflow".
 # Nenhum push, tag ou PR dispara este workflow.
 #
 # O que acontece:
 #   1. Valida a versão informada e confere se a tag ainda não existe
-#   2. Compila Windows e Linux em paralelo (com a versão aplicada nos arquivos)
-#   3. Só se TODOS os builds derem certo: commita a versão, cria a tag vX.Y.Z e publica a release
+#   2. Atualiza a versão em nsh.json, Cargo.toml e Cargo.lock
+#   3. Compila com o nsh e gera o instalador (Inno Setup) e o .zip
+#   4. Só se o build der certo: commita a versão, cria a tag vX.Y.Z e publica a release
 #      (por padrão como RASCUNHO, para você revisar antes de publicar)
 
 name: Release
@@ -39,129 +38,63 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-env:
-  VERSION: ${{ inputs.version }}
-  TAG: v${{ inputs.version }}
-
-defaults:
-  run:
-    shell: pwsh
-
 jobs:
-  validate:
-    name: Validar versão
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Validar versão e branch
-        run: |
-          if ("${{ github.ref_type }}" -ne "branch") { throw "Rode o workflow a partir de uma branch (não de uma tag)." }
-          # O instalador .msi (WiX) só aceita pré-release numérico.
-          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+(-\d+)?$') {
-            throw "Versão inválida: '$env:VERSION'. Use o formato 1.2.3 (ou 1.2.3-1 para pré-release)"
-          }
-          if (git ls-remote --tags origin "refs/tags/$env:TAG") { throw "A tag $env:TAG já existe." }
-          Write-Host "Publicando $env:TAG a partir de ${{ github.ref_name }} ($(git rev-parse --short HEAD))"
-
-  build:
-    name: Build (${{ matrix.name }})
-    needs: validate
-    strategy:
-      fail-fast: true
-      matrix:
-        include:
-          - name: Windows
-            os: windows-latest
-            patterns: "nsis/*.exe msi/*.msi"
-          # 22.04: o AppImage/deb gerado roda em distros com glibc igual ou mais nova.
-          - name: Linux
-            os: ubuntu-22.04
-            patterns: "appimage/*.AppImage deb/*.deb rpm/*.rpm"
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Atualizar versão nos arquivos
-        run: ./.github/scripts/set-version.ps1 -Version $env:VERSION
-
-      - name: Dependências do sistema (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev libxdo-dev patchelf
-
-      - name: Instalar Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache do Rust
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Instalar Node (Tauri CLI)
-        uses: actions/setup-node@v5
-        with:
-          node-version: 24
-
-      - name: Build dos pacotes
-        working-directory: src-tauri
-        run: npx --yes @tauri-apps/cli@2 build
-
-      - name: Coletar pacotes
-        run: |
-          $out = New-Item -ItemType Directory -Force dist
-          $bundle = "src-tauri/target/release/bundle"
-          $files = "${{ matrix.patterns }}".Split(" ") | ForEach-Object { Get-ChildItem "$bundle/$_" }
-          if ($files.Count -lt "${{ matrix.patterns }}".Split(" ").Count) { throw "Pacotes não encontrados em $bundle" }
-          $files | Copy-Item -Destination $out
-          Get-ChildItem $out | Format-Table Name, Length
-
-      - name: Enviar pacotes
-        uses: actions/upload-artifact@v7
-        with:
-          name: bundle-${{ matrix.name }}
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
-
   release:
-    name: Publicar release
-    needs: build
-    runs-on: ubuntu-latest
+    name: Build e release (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+      TAG: v${{ inputs.version }}
+      NSH_VERSION: v0.7.2
+    defaults:
+      run:
+        shell: pwsh
+
     steps:
       - name: Checkout
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
+      - name: Validar versão e branch
+        run: |
+          if ("${{ github.ref_type }}" -ne "branch") { throw "Rode o workflow a partir de uma branch (não de uma tag)." }
+          # A versão do Windows (instalador) só aceita pré-release numérico.
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+(-\d+)?$') {
+            throw "Versão inválida: '$env:VERSION'. Use o formato 1.2.3 (ou 1.2.3-1 para pré-release)"
+          }
+          if (git ls-remote --tags origin "refs/tags/$env:TAG") { throw "A tag $env:TAG já existe." }
+          Write-Host "Publicando $env:TAG a partir de ${{ github.ref_name }} ($(git rev-parse --short HEAD))"
+
       - name: Atualizar versão nos arquivos
         run: ./.github/scripts/set-version.ps1 -Version $env:VERSION
 
-      - name: Baixar pacotes
-        uses: actions/download-artifact@v8
-        with:
-          pattern: bundle-*
-          path: dist
-          merge-multiple: true
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Checksums
+      - name: Cache do Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Instalar nsh ${{ env.NSH_VERSION }}
         run: |
-          $files = Get-ChildItem dist -File
-          $files | ForEach-Object {
-            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
-          } | Set-Content dist/SHA256SUMS.txt -Encoding utf8NoBOM
-          Get-ChildItem dist | Format-Table Name, Length
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:LOCALAPPDATA\nsh\bin" | Out-File $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Instalar Inno Setup 6
+        run: choco install innosetup -y --no-progress
+
+      - name: Testes
+        run: cargo test --locked
+
+      - name: Instalador e checksums
+        run: ./.github/scripts/package.ps1 -Version $env:VERSION
 
       - name: Commitar versão e criar tag
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git add nsh.json Cargo.toml Cargo.lock
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "chore(release): $env:TAG"
@@ -181,6 +114,7 @@ jobs:
           PRERELEASE: ${{ inputs.prerelease }}
         run: |
           $ghArgs = @("release", "create", $env:TAG, "--title", "SaveBeforeDeath $env:TAG", "--generate-notes", "--verify-tag")
+          if (Test-Path .github/release-notes.md) { $ghArgs += @("--notes-file", ".github/release-notes.md") }
           if ($env:DRAFT -eq "true") { $ghArgs += "--draft" }
           if ($env:PRERELEASE -eq "true") { $ghArgs += "--prerelease" }
           $ghArgs += (Get-ChildItem dist -File).FullName
