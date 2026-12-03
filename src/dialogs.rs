@@ -433,7 +433,7 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
                                         .flex_row()
                                         .gap_2()
                                         .opacity(if is_edit { 0.6 } else { 1.0 })
-                                        .child(view().flex_1().child(text_field(path, "Pasta padrão\\<nome>")))
+                                        .child(view().flex_1().child(text_field(path, if cfg!(windows) { "Pasta padrão\\<nome>" } else { "Pasta padrão/<nome>" })))
                                         .child(when(!is_edit, move || button("Escolher…", Kind::Default, pick_folder)))
                                         .into_element(),
                                 ))
@@ -751,8 +751,17 @@ pub fn git_gate(ui: Ui) -> impl IntoElement {
                             .child(
                                 view()
                                     .gap_1()
-                                    .child(step("1.", "Baixe e instale o Git pelo site oficial: git-scm.com/downloads"))
-                                    .child(step("2.", "Conclua a instalação mantendo as opções padrão."))
+                                    .child(step("1.", if cfg!(windows) {
+                                        "Baixe e instale o Git pelo site oficial: git-scm.com/downloads"
+                                    } else {
+                                        "Instale o Git pelo gerenciador de pacotes da sua distribuição: sudo apt install git \
+                                         (Ubuntu/Debian), sudo dnf install git (Fedora) ou sudo pacman -S git (Arch)."
+                                    }))
+                                    .child(step("2.", if cfg!(windows) {
+                                        "Conclua a instalação mantendo as opções padrão."
+                                    } else {
+                                        "Aguarde a instalação terminar."
+                                    }))
                                     .child(step("3.", "Volte aqui e clique em Verificar novamente.")),
                             )
                             .child(when(move || ui.git_retry_failed.get(), || {
@@ -779,7 +788,7 @@ pub fn git_gate(ui: Ui) -> impl IntoElement {
                                 Kind::Default,
                                 move || ui.check_git(true),
                             ))
-                            .child(button("Baixar o Git", Kind::Primary, move || {
+                            .child(button(if cfg!(windows) { "Baixar o Git" } else { "Ver instruções" }, Kind::Primary, move || {
                                 crate::spawn_root(async move {
                                     if !open_url(sync::GIT_DOWNLOAD_URL).await {
                                         ui.toast("Não foi possível abrir o navegador", true);

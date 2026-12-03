@@ -277,7 +277,7 @@ pub fn App() -> impl IntoElement {
         ui.reload(&store, &st, dir);
     }
 
-    // Iniciado pelo Windows (autostart) → fica só na bandeja.
+    // Iniciado junto com o sistema (autostart) → fica só na bandeja.
     let open = signal(!std::env::args().any(|a| a == sync::MINIMIZED_ARG));
     OPEN.with(|o| o.set(Some(open)));
 

@@ -39,15 +39,9 @@ pub fn shared() -> Shared {
     STATE
         .get_or_init(|| {
             // As mesmas pastas da versão Tauri (0.x): quem atualiza mantém os repositórios.
-            let data_dir = env_path("SBD_DATA_DIR").unwrap_or_else(|| {
-                env_path("APPDATA").unwrap_or_else(|| PathBuf::from(".")).join("com.savebeforedeath.desktop")
-            });
-            let default_repos_dir = env_path("SBD_REPOS_DIR").unwrap_or_else(|| {
-                env_path("USERPROFILE")
-                    .map(|h| h.join("Documents"))
-                    .unwrap_or_else(|| data_dir.clone())
-                    .join("SaveBeforeDeath")
-            });
+            let data_dir = env_path("SBD_DATA_DIR").unwrap_or_else(|| app_data_base().join("com.savebeforedeath.desktop"));
+            let default_repos_dir = env_path("SBD_REPOS_DIR")
+                .unwrap_or_else(|| documents_dir().unwrap_or_else(|| data_dir.clone()).join("SaveBeforeDeath"));
             let _ = std::fs::create_dir_all(&data_dir);
             let _ = std::fs::create_dir_all(&default_repos_dir);
             Arc::new(AppState::new(data_dir, default_repos_dir))
@@ -57,6 +51,39 @@ pub fn shared() -> Shared {
 
 fn env_path(key: &str) -> Option<PathBuf> {
     std::env::var(key).ok().filter(|v| !v.trim().is_empty()).map(PathBuf::from)
+}
+
+/// Pasta dos dados do app: `%APPDATA%` no Windows, `$XDG_DATA_HOME` (`~/.local/share`) no Linux.
+fn app_data_base() -> PathBuf {
+    #[cfg(windows)]
+    let base = env_path("APPDATA");
+    #[cfg(not(windows))]
+    let base = env_path("XDG_DATA_HOME").or_else(|| env_path("HOME").map(|h| h.join(".local/share")));
+    base.unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Pasta Documentos do usuário. No Linux vem de `~/.config/user-dirs.dirs` (pode estar
+/// traduzida, ex.: `~/Documentos`); sem ela, usa a pasta pessoal em vez da pasta de dados (oculta).
+fn documents_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return env_path("USERPROFILE").map(|h| h.join("Documents"));
+    #[cfg(not(windows))]
+    {
+        let home = env_path("HOME")?;
+        let config = env_path("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config"));
+        let xdg = std::fs::read_to_string(config.join("user-dirs.dirs")).ok().and_then(|s| {
+            s.lines().find_map(|l| {
+                let v = l.trim().strip_prefix("XDG_DOCUMENTS_DIR=")?.trim_matches('"');
+                let p = match v.strip_prefix("$HOME") {
+                    Some(rest) => home.join(rest.trim_start_matches('/')),
+                    None => PathBuf::from(v),
+                };
+                // "$HOME/" sozinho é como o xdg-user-dirs marca "desativada".
+                (p != home && p.is_absolute()).then_some(p)
+            })
+        });
+        Some(xdg.filter(|p| p.is_dir()).or_else(|| Some(home.join("Documents")).filter(|p| p.is_dir())).unwrap_or(home))
+    }
 }
 
 impl AppState {
@@ -387,17 +414,22 @@ fn require_git() -> Result<(), String> {
     }
 }
 
-// ───────────── Iniciar com o Windows ─────────────
+// ───────────── Iniciar com o sistema ─────────────
 //
-// O `set_launch_at_login` do nsh grava no `Run` só o caminho do executável,
-// sem argumentos — não dá para iniciar com `--minimized`. Então gravamos o
-// valor nós mesmos, como o tauri-plugin-autostart faz.
+// O `set_launch_at_login` do nsh grava só o caminho do executável, sem
+// argumentos — não dá para iniciar com `--minimized`. Então gravamos a
+// entrada nós mesmos, como o tauri-plugin-autostart faz: no Windows o valor
+// em `Run` do registro, no Linux um `.desktop` em `~/.config/autostart`.
 
-const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
-/// O mesmo nome que o tauri-plugin-autostart usava: atualizar substitui a entrada antiga.
-const RUN_VALUE: &str = "SaveBeforeDeath";
 pub const MINIMIZED_ARG: &str = "--minimized";
 
+#[cfg(windows)]
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+/// O mesmo nome que o tauri-plugin-autostart usava: atualizar substitui a entrada antiga.
+#[cfg(windows)]
+const RUN_VALUE: &str = "SaveBeforeDeath";
+
+#[cfg(windows)]
 fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {
     let mut cmd = std::process::Command::new("reg");
     cmd.args(args).stdin(std::process::Stdio::null());
@@ -409,6 +441,7 @@ fn reg(args: &[&str]) -> std::io::Result<std::process::Output> {
     cmd.output()
 }
 
+#[cfg(windows)]
 pub fn autostart_enabled() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     reg(&["query", RUN_KEY, "/v", RUN_VALUE])
@@ -416,6 +449,7 @@ pub fn autostart_enabled() -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(windows)]
 pub fn set_autostart(on: bool) -> Result<(), String> {
     let out = if on {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -433,6 +467,64 @@ pub fn set_autostart(on: bool) -> Result<(), String> {
             String::from_utf8_lossy(&out.stderr).trim()
         ))
     }
+}
+
+/// `~/.config/autostart/SaveBeforeDeath.desktop` (XDG Autostart).
+#[cfg(not(windows))]
+fn autostart_file() -> Option<PathBuf> {
+    let config = env_path("XDG_CONFIG_HOME").or_else(|| env_path("HOME").map(|h| h.join(".config")))?;
+    Some(config.join("autostart").join("SaveBeforeDeath.desktop"))
+}
+
+/// O executável a iniciar: num AppImage, o próprio `.AppImage` (o `current_exe` fica
+/// numa montagem temporária que some quando o app fecha).
+#[cfg(not(windows))]
+fn autostart_exe() -> Result<PathBuf, String> {
+    env_path("APPIMAGE").map(Ok).unwrap_or_else(|| std::env::current_exe().map_err(|e| e.to_string()))
+}
+
+/// `Exec` da entrada: caminho entre aspas, com `\`, `"`, `` ` `` e `$` escapados (Desktop Entry Spec).
+#[cfg(not(windows))]
+fn autostart_exec(exe: &Path) -> String {
+    let mut quoted = String::from('"');
+    for c in exe.to_string_lossy().chars() {
+        if matches!(c, '"' | '`' | '$' | '\\') {
+            quoted.push('\\');
+        }
+        quoted.push(c);
+    }
+    quoted.push('"');
+    // O próprio arquivo é lido com escapes de string: cada `\` vira `\\`.
+    format!("{} {MINIMIZED_ARG}", quoted.replace('\\', "\\\\"))
+}
+
+#[cfg(not(windows))]
+pub fn autostart_enabled() -> bool {
+    let (Some(file), Ok(exe)) = (autostart_file(), autostart_exe()) else { return false };
+    std::fs::read_to_string(file)
+        .map(|s| s.lines().any(|l| l.strip_prefix("Exec=") == Some(autostart_exec(&exe).as_str())))
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(on: bool) -> Result<(), String> {
+    let file = autostart_file().ok_or("Pasta pessoal ($HOME) não encontrada")?;
+    let fail = |e: std::io::Error| format!("Não foi possível alterar a inicialização automática: {e}");
+    if !on {
+        return match std::fs::remove_file(&file) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(fail(e)),
+            _ => Ok(()),
+        };
+    }
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=SaveBeforeDeath\nComment=Sincronização automática de repositórios Git\n\
+         Exec={}\nIcon=com.savebeforedeath.desktop\nTerminal=false\nStartupNotify=false\nX-GNOME-Autostart-enabled=true\n",
+        autostart_exec(&autostart_exe()?)
+    );
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    std::fs::write(&file, entry).map_err(fail)
 }
 
 fn clean(v: Option<String>) -> Option<String> {

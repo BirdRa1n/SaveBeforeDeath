@@ -1,13 +1,14 @@
-# Gera uma release do SaveBeforeDeath (instalador .exe e versão portátil .zip para Windows).
+# Gera uma release do SaveBeforeDeath:
+#   - Windows: instalador .exe e versão portátil .zip
+#   - Linux:   AppImage e .tar.gz (x86_64)
 #
 # Execução SOMENTE MANUAL: GitHub → Actions → "Release" → "Run workflow".
 # Nenhum push, tag ou PR dispara este workflow.
 #
 # O que acontece:
 #   1. Valida a versão informada e confere se a tag ainda não existe
-#   2. Atualiza a versão em nsh.json, Cargo.toml e Cargo.lock
-#   3. Compila com o nsh e gera o instalador (Inno Setup) e o .zip
-#   4. Só se o build der certo: commita a versão, cria a tag vX.Y.Z e publica a release
+#   2. Compila Windows e Linux em paralelo (com a versão aplicada em nsh.json, Cargo.toml e Cargo.lock)
+#   3. Só se TODOS os builds derem certo: commita a versão, cria a tag vX.Y.Z e publica a release
 #      (por padrão como RASCUNHO, para você revisar antes de publicar)
 
 name: Release
@@ -38,24 +39,21 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  VERSION: ${{ inputs.version }}
+  TAG: v${{ inputs.version }}
+  NSH_VERSION: v0.7.2
+
 jobs:
-  release:
-    name: Build e release (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 60
-    env:
-      VERSION: ${{ inputs.version }}
-      TAG: v${{ inputs.version }}
-      NSH_VERSION: v0.7.2
+  validate:
+    name: Validar versão
+    runs-on: ubuntu-latest
     defaults:
       run:
         shell: pwsh
-
     steps:
       - name: Checkout
         uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
 
       - name: Validar versão e branch
         run: |
@@ -66,6 +64,18 @@ jobs:
           }
           if (git ls-remote --tags origin "refs/tags/$env:TAG") { throw "A tag $env:TAG já existe." }
           Write-Host "Publicando $env:TAG a partir de ${{ github.ref_name }} ($(git rev-parse --short HEAD))"
+
+  windows:
+    name: Build (Windows)
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
 
       - name: Atualizar versão nos arquivos
         run: ./.github/scripts/set-version.ps1 -Version $env:VERSION
@@ -87,8 +97,102 @@ jobs:
       - name: Testes
         run: cargo test --locked
 
-      - name: Instalador e checksums
+      - name: Instalador
         run: ./.github/scripts/package.ps1 -Version $env:VERSION
+
+      - name: Enviar pacotes
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-windows
+          path: |
+            dist/*
+            !dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    name: Build (Linux)
+    needs: validate
+    # O runtime do nsh no Linux exige glibc 2.39 e GTK 4.14: Ubuntu 24.04 ou mais novo.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Sem FUSE no runner: o appimagetool (ele mesmo um AppImage) se extrai e roda.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Atualizar versão nos arquivos
+        shell: pwsh
+        run: ./.github/scripts/set-version.ps1 -Version $env:VERSION
+
+      - name: Dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev clang
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Instalar nsh ${{ env.NSH_VERSION }}
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Instalar appimagetool
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$HOME/.local/bin/appimagetool"
+
+      - name: Testes
+        run: cargo test --locked
+
+      - name: Pacotes (.tar.gz e AppImage)
+        run: ./.github/scripts/package-linux.sh "$VERSION"
+
+      - name: Enviar pacotes
+        uses: actions/upload-artifact@v5
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Publicar release
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Atualizar versão nos arquivos
+        run: ./.github/scripts/set-version.ps1 -Version $env:VERSION
+
+      - name: Baixar pacotes
+        uses: actions/download-artifact@v5
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          Get-ChildItem dist -File | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content dist/SHA256SUMS.txt -Encoding utf8NoBOM
+          Get-ChildItem dist | Format-Table Name, Length
 
       - name: Commitar versão e criar tag
         run: |
