@@ -203,27 +203,27 @@ function renderRepos() {
     .reduce((n, e) => n + (e.commits || 0), 0);
   const checks = ui.repos.filter((r) => r.last_attempt && new Date(r.last_attempt).getTime() >= since).length;
 
-  $("#overview").innerHTML = `
+  setHtml($("#overview"), `
     <div class="stat">${ring(online, total, "var(--green)")}<span class="stat-label">Online</span><span class="stat-value">${online} <small>/ ${total}</small></span></div>
     <div class="stat">${ring(offline, total, "var(--amber)")}<span class="stat-label">Offline</span><span class="stat-value">${offline} <small>/ ${total}</small></span></div>
     <div class="stat">${ring(errors, total, "var(--red)")}<span class="stat-label">Com erro</span><span class="stat-value">${errors} <small>/ ${total}</small></span></div>
     <div class="stat">${ring(checks, total)}<span class="stat-label">Verificados</span><span class="stat-value">${checks} <small>/ ${total}</small></span></div>
-    <div class="stat">${ring(pulled ? 1 : 0, 1)}<span class="stat-label">Commits puxados</span><span class="stat-value">${pulled}</span></div>`;
+    <div class="stat">${ring(pulled ? 1 : 0, 1)}<span class="stat-label">Commits puxados</span><span class="stat-value">${pulled}</span></div>`);
 
   // Alertas
   const problems = ui.repos.filter((r) => r.remote_online === false || health(r) === "error");
-  $("#alerts").innerHTML = problems.length
+  setHtml($("#alerts"), problems.length
     ? `<ul class="feed">${problems.map((r) => {
         const off = r.remote_online === false;
-        return `<li><span class="feed-dot ${off ? "offline" : "error"}"></span>
-          <div class="feed-main"><div class="feed-title"><a href="#" data-open="${r.id}">${esc(r.name)}</a></div>
+        return `<li class="is-link" data-open="${r.id}"><span class="feed-dot ${off ? "offline" : "error"}"></span>
+          <div class="feed-main"><div class="feed-title">${esc(r.name)}</div>
           <div class="feed-msg">${off ? `Offline ${timeAgo(r.offline_since)}` : esc(firstLine(r.last_error))}</div></div></li>`;
       }).join("")}</ul>`
     : `<div class="empty"><div class="empty-icon">${I.bell}</div>
-        <p>${total ? "Tudo certo — todos os remotos responderam ao último fetch." : "Você será alertado quando um repositório ficar offline ou falhar."}</p></div>`;
+        <p>${total ? "Tudo certo — todos os remotos responderam ao último fetch." : "Você será alertado quando um repositório ficar offline ou falhar."}</p></div>`);
 
   // Atividade recente
-  $("#recent").innerHTML = feedHtml(ui.activity.slice(0, 6), `<div class="empty"><div class="empty-icon">${I.activity}</div><p>Clones e novos commits aparecem aqui.</p></div>`);
+  setHtml($("#recent"), feedHtml(ui.activity.slice(0, 6), `<div class="empty"><div class="empty-icon">${I.activity}</div><p>Clones e novos commits aparecem aqui.</p></div>`));
 
   // Cards
   const list = filtered();
@@ -233,7 +233,15 @@ function renderRepos() {
   let html = list.map(cardHtml).join("");
   if (!list.length && total) html = `<div class="panel empty" style="grid-column:1/-1">Nenhum repositório corresponde à busca.</div>`;
   if (!ui.query && ui.filter === "all") html += `<button class="add-card" data-action="add">${I.plus}<span>Adicionar repositório</span></button>`;
-  cards.innerHTML = html;
+  setHtml(cards, html);
+}
+
+// Só troca o DOM quando o conteúdo mudou: re-render periódico (ou por evento do
+// backend) entre o mousedown e o mouseup fazia o clique "sumir" do card.
+function setHtml(el, html) {
+  if (el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
 }
 
 function firstLine(s) {
@@ -241,16 +249,19 @@ function firstLine(s) {
   return lines.find((l) => /^(fatal|error):/.test(l)) || lines.find((l) => !l.startsWith("Cloning into")) || lines[0] || "";
 }
 
-function feedHtml(events, empty) {
+function feedHtml(events, empty, { link = true } = {}) {
   if (!events.length) return empty;
-  return `<ul class="feed">${events.map((e) => `
-    <li><span class="feed-dot ${e.kind}"></span>
+  return `<ul class="feed">${events.map((e) => {
+    const linked = link && !!repoById(e.repo_id);
+    return `
+    <li${linked ? ` class="is-link" data-open="${e.repo_id}"` : ""}><span class="feed-dot ${e.kind}"></span>
       <div class="feed-main">
-        <div class="feed-title">${repoById(e.repo_id) ? `<a href="#" data-open="${e.repo_id}">${esc(e.repo_name)}</a>` : esc(e.repo_name)}</div>
+        <div class="feed-title">${esc(e.repo_name)}</div>
         <div class="feed-msg">${esc(e.message)}</div>
       </div>
       <span class="feed-time" title="${esc(fmtDate(e.at))}">${timeAgo(e.at)}</span>
-    </li>`).join("")}</ul>`;
+    </li>`;
+  }).join("")}</ul>`;
 }
 
 function statusButton(r) {
@@ -314,15 +325,15 @@ function cardHtml(r) {
 }
 
 function renderActivityPage() {
-  $("#activityList").innerHTML = feedHtml(ui.activity, `<div class="empty"><div class="empty-icon">${I.activity}</div><p>Nenhuma atividade ainda.</p></div>`);
+  setHtml($("#activityList"), feedHtml(ui.activity, `<div class="empty"><div class="empty-icon">${I.activity}</div><p>Nenhuma atividade ainda.</p></div>`));
 }
 
 function renderOfflinePage() {
   const list = ui.repos.filter((r) => r.remote_online === false);
   const el = $("#offlineCards");
-  el.innerHTML = list.length
+  setHtml(el, list.length
     ? list.map(cardHtml).join("")
-    : `<div class="panel empty" style="grid-column:1/-1"><div class="empty-icon">${I.check}</div><p>Nenhum repositório offline.</p></div>`;
+    : `<div class="panel empty" style="grid-column:1/-1"><div class="empty-icon">${I.check}</div><p>Nenhum repositório offline.</p></div>`);
 }
 
 let gitVersion = null;
@@ -454,7 +465,7 @@ function renderDrawer() {
     </div>
     <div class="drawer-section" style="border-bottom:0;padding-left:0;padding-right:0">
       <h4 style="padding:0 20px">Atividade</h4>
-      ${feedHtml(events, `<div class="empty">Nenhuma atividade.</div>`)}
+      ${feedHtml(events, `<div class="empty">Nenhuma atividade.</div>`, { link: false })}
     </div>`;
   $("#drawer").scrollTop = scroll;
 }
