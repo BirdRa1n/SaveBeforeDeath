@@ -217,7 +217,7 @@ pub async fn pick_folder(app: AppHandle, title: Option<String>) -> CmdResult<Opt
     Ok(picked.and_then(|p| p.into_path().ok()).map(|p| p.display().to_string()))
 }
 
-/// Abre uma pasta no Explorer. Só aceita pastas conhecidas pelo app.
+/// Abre uma pasta no gerenciador de arquivos do sistema. Só aceita pastas conhecidas pelo app.
 #[tauri::command]
 pub async fn open_folder(app: AppHandle, state: State<'_, Shared>, path: String) -> CmdResult<()> {
     let known = {

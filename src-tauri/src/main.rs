@@ -24,6 +24,13 @@ use sync::{AppState, Shared};
 const MINIMIZED_ARG: &str = "--minimized";
 
 fn main() {
+    // WebKitGTK: o renderizador DMABUF falha em várias GPUs (NVIDIA + Wayland, WSL, VMs)
+    // e a janela nem aparece. Desliga por padrão, mas respeita o valor do usuário.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+    }
+
     tauri::Builder::default()
         // Precisa ser o primeiro plugin: uma segunda execução só traz a janela à frente.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -34,9 +41,12 @@ fn main() {
             let handle = app.handle().clone();
 
             let data_dir = env_path("SBD_DATA_DIR").unwrap_or(app.path().app_data_dir()?);
+            // Documentos/SaveBeforeDeath. No Linux sem pastas XDG configuradas
+            // não há "Documentos": usa ~/SaveBeforeDeath em vez da pasta de dados (oculta).
             let default_repos_dir = env_path("SBD_REPOS_DIR").unwrap_or_else(|| {
                 app.path()
                     .document_dir()
+                    .or_else(|_| app.path().home_dir())
                     .unwrap_or_else(|_| data_dir.clone())
                     .join("SaveBeforeDeath")
             });
@@ -48,7 +58,7 @@ fn main() {
 
             build_tray(&handle)?;
 
-            // Iniciado pelo Windows (autostart) → fica só na bandeja.
+            // Iniciado junto com o sistema (autostart) → fica só na bandeja.
             if !std::env::args().any(|a| a == MINIMIZED_ARG) {
                 show_main(&handle);
             }

@@ -22,6 +22,10 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 function safeGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function safeSet(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } }
 
+// Sistema operacional, para textos e instruções (WebView2 → "Windows", WebKitGTK → "Linux").
+const OS = /Windows/i.test(navigator.userAgent) ? "windows" : /Mac OS X|Macintosh/i.test(navigator.userAgent) ? "macos" : "linux";
+const OS_NAME = { windows: "Windows", macos: "macOS", linux: "Linux" }[OS];
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // ───────────────────────── Ícones ─────────────────────────
@@ -363,15 +367,15 @@ function renderSettings() {
     </div>
     <div class="setting">
       <div class="setting-text">
-        <div class="setting-title">Iniciar com o Windows</div>
-        <div class="setting-desc">Abre minimizado na bandeja ao entrar no Windows, para os repositórios continuarem sincronizados.</div>
+        <div class="setting-title">Iniciar com ${OS === "linux" ? "o sistema" : `o ${OS_NAME}`}</div>
+        <div class="setting-desc">Abre minimizado na bandeja ao entrar ${OS === "linux" ? "na sua sessão" : `no ${OS_NAME}`}, para os repositórios continuarem sincronizados.</div>
       </div>
       <label class="switch"><input type="checkbox" data-setting="autostart" ${i.autostart ? "checked" : ""}><span></span></label>
     </div>
     <div class="setting">
       <div class="setting-text">
         <div class="setting-title">Continuar na bandeja ao fechar</div>
-        <div class="setting-desc">Fechar a janela mantém a sincronização rodando. Para encerrar, use “Sair” no ícone da bandeja.</div>
+        <div class="setting-desc">Fechar a janela mantém a sincronização rodando. Para encerrar, use “Sair” no ícone da bandeja.${OS === "linux" ? " Se o ícone não aparecer (comum no GNOME sem a extensão AppIndicator), abra o SaveBeforeDeath de novo pelo menu de aplicativos para trazer a janela de volta." : ""}</div>
       </div>
       <label class="switch"><input type="checkbox" data-setting="close_to_tray" ${i.close_to_tray ? "checked" : ""}><span></span></label>
     </div>
@@ -885,6 +889,15 @@ const gitGate = {
     }
   },
 };
+if (OS === "linux") {
+  // No Linux o Git vem do gerenciador de pacotes da distribuição.
+  $("#gitGateSteps").innerHTML = `
+    <li>Instale o Git pelo gerenciador de pacotes da sua distribuição, por exemplo:
+      <code>sudo apt install git</code> (Ubuntu/Debian), <code>sudo dnf install git</code> (Fedora) ou <code>sudo pacman -S git</code> (Arch).</li>
+    <li>Volte aqui e clique em <b>Verificar novamente</b>.</li>`;
+  $("#gitGateDownload").textContent = "Ver instruções";
+}
+$("#repoForm").path.placeholder = OS === "windows" ? "Pasta padrão\\<nome>" : "Pasta padrão/<nome>";
 $("#gitGateRetry").addEventListener("click", () => gitGate.check(true));
 $("#gitGateDownload").addEventListener("click", async () => {
   try { await call("open_git_download"); } catch (e) { toast(e.message, "error"); }
