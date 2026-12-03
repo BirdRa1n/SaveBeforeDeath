@@ -318,6 +318,13 @@ pub fn feed_item(ui: crate::Ui, e: ReadSignal<crate::store::Event>) -> impl Into
         .py(px(10.0))
         .border_b_1()
         .border_color(move || theme().border)
+        .cursor_pointer()
+        .on_press(move || {
+            let id = e.with(|e| e.repo_id.clone());
+            if ui.repo(&id).is_some() {
+                ui.drawer.set(Some(id));
+            }
+        })
         .child(view().mt(px(5.0)).size(px(8.0)).rounded_full().bg(move || e.with(|e| rgb(event_color(e.kind)))))
         .child(
             view()
@@ -326,14 +333,7 @@ pub fn feed_item(ui: crate::Ui, e: ReadSignal<crate::store::Event>) -> impl Into
                 .child(
                     text(move || e.with(|e| e.repo_name.clone()))
                         .text_size(px(13.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .cursor_pointer()
-                        .on_press(move || {
-                            let id = e.with(|e| e.repo_id.clone());
-                            if ui.repo(&id).is_some() {
-                                ui.drawer.set(Some(id));
-                            }
-                        }),
+                        .font_weight(FontWeight::MEDIUM),
                 )
                 .child(small(move || e.with(|e| e.message.clone())).number_of_lines(2)),
         )
