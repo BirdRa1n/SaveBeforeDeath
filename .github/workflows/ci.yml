@@ -1,5 +1,5 @@
-# Compila, testa e empacota o app em todo PR (e em push no main).
-# O instalador gerado fica como artefato do run, para testar antes de uma release.
+# Compila, testa e empacota o app em todo PR (e em push no main), no Windows e no Linux.
+# Os pacotes gerados ficam como artefatos do run, para testar antes de uma release.
 
 name: CI
 
@@ -58,5 +58,54 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: SaveBeforeDeath-${{ github.sha }}
+          path: dist/*
+          retention-days: 14
+
+  linux:
+    name: Build, testes e pacotes (Linux)
+    # O runtime do nsh no Linux exige glibc 2.39 e GTK 4.14: Ubuntu 24.04 ou mais novo.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      # Sem FUSE no runner: o appimagetool (ele mesmo um AppImage) se extrai e roda.
+      APPIMAGE_EXTRACT_AND_RUN: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Dependências do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev clang
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache do Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Instalar nsh ${{ env.NSH_VERSION }}
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Instalar appimagetool
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL -o "$HOME/.local/bin/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$HOME/.local/bin/appimagetool"
+
+      - name: Testes (cargo test)
+        run: cargo test --locked
+
+      - name: Pacotes (.tar.gz e AppImage)
+        run: ./.github/scripts/package-linux.sh "$(jq -r .version nsh.json)"
+
+      - name: Publicar pacotes como artefato
+        uses: actions/upload-artifact@v5
+        with:
+          name: SaveBeforeDeath-linux-${{ github.sha }}
           path: dist/*
           retention-days: 14

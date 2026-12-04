@@ -151,7 +151,7 @@ impl Event {
 /// Preferências do usuário (`settings.json`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
-    /// Pasta onde novos repositórios são clonados. `None` = padrão (Documentos\SaveBeforeDeath).
+    /// Pasta onde novos repositórios são clonados. `None` = padrão (Documentos/SaveBeforeDeath).
     #[serde(default)]
     pub repos_dir: Option<String>,
     /// Ao fechar a janela, continua rodando na bandeja.
