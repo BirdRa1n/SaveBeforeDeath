@@ -363,12 +363,17 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
         .z_index(20)
         .items_center()
         .justify_center()
+        .p_4()
         .child(scrim(move || ui.form.set(None)))
         .child(
+            // Nunca passa da altura da janela: o corpo rola e o rodapé com as
+            // ações fica sempre visível (ex.: origin com muitas branches).
             panel()
                 .w(px(600.0))
+                .max_w(relative(1.0))
+                .max_h(relative(1.0))
                 .bg(move || theme().background)
-                .child(
+                .child(scroll().flex_shrink(1.0).min_h(px(0.0)).child(
                     view()
                         .p_6()
                         .gap_4()
@@ -421,12 +426,6 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
                                         })
                                         .into_element(),
                                 ))
-                                .child(field("Branch", branch_picker(lookup, branch).into_element())),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .gap_3()
                                 .child(field(
                                     "Pasta local",
                                     view()
@@ -436,35 +435,38 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
                                         .child(view().flex_1().child(text_field(path, if cfg!(windows) { "Pasta padrão\\<nome>" } else { "Pasta padrão/<nome>" })))
                                         .child(when(!is_edit, move || button("Escolher…", Kind::Default, pick_folder)))
                                         .into_element(),
-                                ))
-                                .child(field(
-                                    "Intervalo",
-                                    view()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .gap(px(6.0))
-                                        .children(INTERVALS.map(|(m, t)| {
-                                            view()
-                                                .px_2()
-                                                .py(px(5.0))
-                                                .rounded(px(6.0))
-                                                .border_1()
-                                                .cursor_pointer()
-                                                .border_color(move || theme().border)
-                                                .bg(move || if interval.get() == m { theme().accent } else { rgba(0x00000000).into() })
-                                                .on_press(move || interval.set(m))
-                                                .child(text(t).text_size(px(12.0)))
-                                        }))
-                                        .into_element(),
                                 )),
                         )
+                        // Linha própria: com muitas branches os chips precisam da largura toda.
+                        .child(field("Branch", branch_picker(lookup, branch).into_element()))
+                        .child(field(
+                            "Intervalo",
+                            view()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(6.0))
+                                .children(INTERVALS.map(|(m, t)| {
+                                    view()
+                                        .px_2()
+                                        .py(px(5.0))
+                                        .rounded(px(6.0))
+                                        .border_1()
+                                        .cursor_pointer()
+                                        .border_color(move || theme().border)
+                                        .bg(move || if interval.get() == m { theme().accent } else { rgba(0x00000000).into() })
+                                        .on_press(move || interval.set(m))
+                                        .child(text(t).text_size(px(12.0)))
+                                }))
+                                .into_element(),
+                        ))
                         .child(when(move || error.get().is_some(), move || {
                             text(move || error.get().unwrap_or_default()).text_size(px(13.0)).text_color(rgb(ui::RED))
                         })),
-                )
+                ))
                 .child(
                     view()
                         .flex_row()
+                        .flex_shrink_0()
                         .justify_end()
                         .gap_2()
                         .px_6()

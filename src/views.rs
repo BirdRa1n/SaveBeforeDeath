@@ -471,6 +471,10 @@ pub fn card(ui: Ui, r: ReadSignal<Repo>) -> impl IntoElement {
         .border_color(move || if h() == Health::Offline { AdaptiveColor::from(rgb(ui::AMBER)).opacity(0.5) } else { theme().border })
         .bg(move || theme().card)
         .opacity(move || if r.with(|r| r.paused) { 0.7_f32 } else { 1.0 })
+        // O card inteiro abre os detalhes; o botão de sincronizar, por ser o
+        // alvo de clique mais interno, continua com a própria ação.
+        .cursor_pointer()
+        .on_press(move || ui.drawer.set(Some(r.with(|r| r.id.clone()))))
         .child(
             view()
                 .flex_row()
@@ -481,8 +485,6 @@ pub fn card(ui: Ui, r: ReadSignal<Repo>) -> impl IntoElement {
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .cursor_pointer()
-                        .on_press(move || ui.drawer.set(Some(r.with(|r| r.id.clone()))))
                         .child(text(move || r.with(|r| r.name.clone())).text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).number_of_lines(1))
                         .child(small(move || r.with(|r| ui::source_label(&r.url))).number_of_lines(1)),
                 )
