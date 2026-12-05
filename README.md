@@ -1,5 +1,7 @@
 # SaveBeforeDeath
 
+![SaveBeforeDeath: cópias locais dos seus repositórios Git, sempre atualizadas](assets/banner.png)
+
 App desktop para Windows e Linux que mantém **cópias locais de repositórios Git sempre atualizadas**.
 Você cadastra as origins e o app faz o `fetch`/`pull` periodicamente em segundo plano. Se um repositório
 sumir do remoto, sua cópia local continua salva e ele aparece como **Offline**.
@@ -134,6 +136,7 @@ Para mudar a versão localmente sem publicar:
 ```
 nsh.json           Metadados do app para o nsh (id, versão, instância única)
 assets/icon.png    Ícone do app (1024×1024)
+assets/banner.png  Banner do README (2560×1280)
 src/
   main.rs          `cargo run`: abre o app direto no backend nativo (Win32 ou GTK 4)
   lib.rs           Raiz da interface: estado, janela e bandeja
