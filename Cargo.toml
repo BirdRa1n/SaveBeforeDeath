@@ -18,6 +18,8 @@ serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 ureq = { version = "2", features = ["json"] }
+semver = "1"
+sha2 = "0.10"
 
 # Backends nativos: Win32 no Windows, GTK 4 no Linux. Sem os recursos opcionais
 # (editor, terminal, shader…) que o template liga e o app não usa; só `svg`, para os ícones.

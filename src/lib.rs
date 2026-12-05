@@ -10,6 +10,7 @@ mod remote;
 mod store;
 mod sync;
 mod ui;
+mod update;
 mod views;
 
 use chrono::{DateTime, Utc};
@@ -63,6 +64,7 @@ pub struct Info {
     pub data_dir: String,
     pub close_to_tray: bool,
     pub autostart: bool,
+    pub auto_update: bool,
     pub git_version: String,
 }
 
@@ -85,6 +87,11 @@ pub struct Ui {
     pub git: Signal<GitState>,
     /// A última verificação manual não achou o git (mostra a mensagem de erro).
     pub git_retry_failed: Signal<bool>,
+    /// Versão nova disponível nas releases do GitHub.
+    pub update: Signal<Option<update::Update>>,
+    pub update_phase: Signal<update::Phase>,
+    /// "Verificar agora" em andamento (Configurações).
+    pub update_checking: Signal<bool>,
 }
 
 impl Ui {
@@ -142,6 +149,75 @@ impl Ui {
         });
     }
 
+    /// Procura uma versão nova. `manual`: o usuário clicou em "Verificar agora"
+    /// (mostra o resultado num toast; a verificação automática falha em silêncio).
+    pub fn check_updates(&self, manual: bool) {
+        let ui = *self;
+        if !manual && !ui.info.with_untracked(|i| i.auto_update) {
+            return;
+        }
+        if ui.update_checking.get_untracked() || ui.update_phase.get_untracked() != update::Phase::Idle {
+            return;
+        }
+        ui.update_checking.set(true);
+        spawn_root(async move {
+            let result = background(update::check()).await.unwrap_or_else(|e| Err(e.to_string()));
+            ui.update_checking.set(false);
+            match result {
+                Ok(Some(u)) => {
+                    if manual {
+                        ui.toast(format!("Atualização disponível: v{}", u.version), false);
+                    }
+                    ui.update.set(Some(u));
+                }
+                Ok(None) => {
+                    ui.update.set(None);
+                    if manual {
+                        ui.toast(format!("Você já está na versão mais recente (v{})", update::CURRENT), false);
+                    }
+                }
+                Err(e) => {
+                    if manual {
+                        ui.toast(e, true);
+                    }
+                }
+            }
+        });
+    }
+
+    /// "Atualizar": baixa e roda o instalador e encerra o app (ele reabre ao fim
+    /// da instalação). Na versão portátil, abre a página da release.
+    pub fn apply_update(&self) {
+        let ui = *self;
+        let Some(u) = ui.update.get_untracked() else { return };
+        if ui.update_phase.get_untracked() != update::Phase::Idle {
+            return;
+        }
+        if !update::is_installed() || u.setup_url.is_none() {
+            open_release_page(ui, u.page);
+            return;
+        }
+        ui.update_phase.set(update::Phase::Downloading);
+        spawn_root(async move {
+            match background(update::download(u)).await.unwrap_or_else(|e| Err(e.to_string())) {
+                Ok(setup) => {
+                    ui.update_phase.set(update::Phase::Installing);
+                    match update::launch_installer(&setup) {
+                        Ok(()) => quit(),
+                        Err(e) => {
+                            ui.update_phase.set(update::Phase::Idle);
+                            ui.toast(e, true);
+                        }
+                    }
+                }
+                Err(e) => {
+                    ui.update_phase.set(update::Phase::Idle);
+                    ui.toast(e, true);
+                }
+            }
+        });
+    }
+
     /// Relê o store (o equivalente ao `refresh()` do app.js).
     fn reload(&self, store: &store::Store, st: &sync::AppState, repos_dir: String) {
         self.repos.set(store.repos.clone());
@@ -151,6 +227,7 @@ impl Ui {
         info.default_repos_dir = st.default_repos_dir.display().to_string();
         info.data_dir = st.data_dir.display().to_string();
         info.close_to_tray = store.settings.close_to_tray;
+        info.auto_update = store.settings.auto_update;
         self.info.set(info);
     }
 }
@@ -232,6 +309,14 @@ fn show_main() {
     });
 }
 
+fn open_release_page(ui: Ui, url: String) {
+    spawn_root(async move {
+        if !open_url(url.clone()).await {
+            ui.toast(format!("Baixe a nova versão em {url}"), false);
+        }
+    });
+}
+
 fn tooltip(repos: &[Repo]) -> String {
     let total = repos.len();
     let offline = repos.iter().filter(|r| r.remote_online == Some(false)).count();
@@ -271,6 +356,9 @@ pub fn App() -> impl IntoElement {
         toast_seq: signal(0),
         git: signal(GitState::Checking),
         git_retry_failed: signal(false),
+        update: signal(None),
+        update_phase: signal(update::Phase::Idle),
+        update_checking: signal(false),
     };
     if let Ok(store) = st.store.try_read() {
         let dir = store.settings.repos_dir.clone().unwrap_or_else(|| st.default_repos_dir.display().to_string());
@@ -301,21 +389,30 @@ pub fn App() -> impl IntoElement {
         let a = blocking(sync::autostart_enabled).await.unwrap_or(false);
         ui.info.update(|i| i.autostart = a);
     });
+    // Atualizações: agora e a cada 30 min (respeita "Verificar automaticamente").
+    ui.check_updates(false);
+    set_interval(update::CHECK_EVERY, move || ui.check_updates(false));
+
     // Atualiza os "há N min".
     set_interval(std::time::Duration::from_secs(15), move || ui.now.set(Utc::now()));
 
     // Bandeja: o tooltip segue os repositórios.
     effect(move || {
         let st = sync::shared();
+        let mut menu = vec![
+            MenuItem::new("Abrir SaveBeforeDeath").on_select(show_main),
+            MenuItem::new("Sincronizar tudo agora").on_select(move || run_bg(sync::sync_all(st.clone()))),
+        ];
+        if let Some(u) = ui.update.get() {
+            menu.push(MenuItem::separator());
+            menu.push(MenuItem::new(format!("Atualizar para v{}", u.version)).on_select(move || ui.apply_update()));
+        }
+        menu.push(MenuItem::separator());
+        menu.push(MenuItem::new("Sair").on_select(quit));
         set_tray(
             tray()
                 .tooltip(ui.repos.with(|r| tooltip(r)))
-                .menu([
-                    MenuItem::new("Abrir SaveBeforeDeath").on_select(show_main),
-                    MenuItem::new("Sincronizar tudo agora").on_select(move || run_bg(sync::sync_all(st.clone()))),
-                    MenuItem::separator(),
-                    MenuItem::new("Sair").on_select(quit),
-                ])
+                .menu(menu)
                 .on_click(|_| show_main()),
         );
     });

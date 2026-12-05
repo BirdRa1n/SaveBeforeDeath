@@ -8,7 +8,7 @@ use nsh_core::prelude::*;
 
 use crate::store::{EventKind, Repo};
 use crate::ui::{self, Health, Kind, button, health, label, panel, small, tag};
-use crate::{Filter, FormMode, Page, Ui, command, run_bg, sync};
+use crate::{Filter, FormMode, Page, Ui, command, run_bg, sync, update};
 
 /// Janela inteira: sidebar, conteúdo e as camadas (detalhes, formulário, confirmação, toast).
 pub fn shell(ui: Ui) -> impl IntoElement {
@@ -26,6 +26,7 @@ pub fn shell(ui: Ui) -> impl IntoElement {
                     view()
                         .flex_1()
                         .child(topbar(ui))
+                        .child(update_banner(ui))
                         .child(scroll().flex_1().child(dynamic(move || match ui.view.get() {
                             Page::Repos => repos_page(ui).into_element(),
                             Page::Activity => activity_page(ui).into_element(),
@@ -196,6 +197,54 @@ fn topbar(ui: Ui) -> impl IntoElement {
         .text_size(px(14.0))
         .font_weight(FontWeight::MEDIUM))
         .child(button("+ Adicionar", Kind::Default, move || ui.form.set(Some(FormMode::Add))))
+}
+
+/// Faixa "Atualização disponível" com o botão "Atualizar" (some quando não há versão nova).
+fn update_banner(ui: Ui) -> impl IntoElement {
+    when(move || ui.update.with(|u| u.is_some()), move || {
+        let version = move || ui.update.with(|u| u.as_ref().map(|u| u.version.clone()).unwrap_or_default());
+        let busy = move || ui.update_phase.get() != update::Phase::Idle;
+        view()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .px_6()
+            .py(px(10.0))
+            .border_b_1()
+            .border_color(move || theme().border)
+            .bg(AdaptiveColor::from(rgb(ui::BLUE)).opacity(0.12))
+            .child(view().size(px(8.0)).rounded_full().bg(rgb(ui::BLUE)))
+            .child(
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(label("Atualização disponível").font_weight(FontWeight::SEMIBOLD))
+                    .child(small(move || format!("v{} → v{}", update::CURRENT, version()))),
+            )
+            .child(when(move || !busy(), move || {
+                button("Ver novidades", Kind::Default, move || {
+                    if let Some(u) = ui.update.get_untracked() {
+                        crate::spawn_root(async move {
+                            let _ = open_url(u.page).await;
+                        });
+                    }
+                })
+            }))
+            .child(
+                button(
+                    move || match ui.update_phase.get() {
+                        update::Phase::Idle => "Atualizar",
+                        update::Phase::Downloading => "Baixando…",
+                        update::Phase::Installing => "Instalando…",
+                    },
+                    Kind::Primary,
+                    move || ui.apply_update(),
+                )
+                .opacity(move || if busy() { 0.6_f32 } else { 1.0 }),
+            )
+    })
 }
 
 // ───────────────────────── Repositórios ─────────────────────────
@@ -718,6 +767,19 @@ fn settings_page(ui: Ui) -> impl IntoElement {
                     }),
                 ))
                 .child(setting(
+                    "Verificar atualizações automaticamente",
+                    small("A cada 30 minutos o app consulta as releases do GitHub e avisa quando houver uma versão nova."),
+                    ui::toggle(move || info.with(|i| i.auto_update), move || {
+                        let on = !info.get_untracked().auto_update;
+                        info.update(|i| i.auto_update = on);
+                        run_bg(sync::set_auto_update(sync::shared(), on));
+                        ui.toast("Configuração salva", false);
+                        if on {
+                            ui.check_updates(false);
+                        }
+                    }),
+                ))
+                .child(setting(
                     "Dados do aplicativo",
                     small(move || info.with(|i| i.data_dir.clone())),
                     button("Abrir", Kind::Default, move || open_folder(ui, info.get_untracked().data_dir)),
@@ -741,7 +803,21 @@ fn settings_page(ui: Ui) -> impl IntoElement {
                             if g.is_empty() { "verificando git…".to_string() } else { g }
                         )
                     }),
-                    view(),
+                    view()
+                        .flex_row()
+                        .gap_2()
+                        .child(when(move || ui.update.with(|u| u.is_some()), move || {
+                            button(
+                                move || format!("Atualizar para v{}", ui.update.with(|u| u.as_ref().map(|u| u.version.clone()).unwrap_or_default())),
+                                Kind::Primary,
+                                move || ui.apply_update(),
+                            )
+                        }))
+                        .child(button(
+                            move || if ui.update_checking.get() { "Verificando…" } else { "Verificar atualizações" },
+                            Kind::Default,
+                            move || ui.check_updates(true),
+                        )),
                 )),
         )
 }

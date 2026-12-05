@@ -385,6 +385,15 @@ pub async fn set_close_to_tray(st: Shared, on: bool) {
     st.notify();
 }
 
+pub async fn set_auto_update(st: Shared, on: bool) {
+    {
+        let mut store = st.store.write().await;
+        store.settings.auto_update = on;
+        store.save(&st.data_dir);
+    }
+    st.notify();
+}
+
 /// Pastas que "Abrir pasta" aceita: só as que o app conhece.
 pub async fn known_folder(st: &Shared, path: &str) -> Result<(), String> {
     let known = st.store.read().await.repos.iter().any(|r| r.path == path)
