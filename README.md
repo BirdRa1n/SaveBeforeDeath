@@ -23,6 +23,8 @@ em um único processo e com cerca de 60 MB de memória.
 - Ícone na bandeja do sistema: fechar a janela mantém a sincronização rodando
 - Opção de iniciar com o Windows (minimizado na bandeja)
 - Instância única
+- Atualização automática: a cada 30 min o app consulta as releases do GitHub e mostra a faixa
+  **Atualização disponível** com o botão **Atualizar** (veja [Atualizações](#atualizações))
 - Bloqueio com instruções quando o Git não está instalado
 
 ## Requisitos
@@ -83,6 +85,20 @@ Os arquivos ficam em `dist/`.
      **só se tudo der certo**, commita `chore(release): vX.Y.Z`, cria a tag e a release. O texto de
      [`.github/release-notes.md`](.github/release-notes.md) vai no topo das notas; edite-o antes de cada release.
 
+### Atualizações
+
+O app consulta `https://api.github.com/repos/danonep2/SabeBeforeDeath/releases/latest` ao abrir e a cada 30 min
+(dá para desligar em **Configurações → Verificar atualizações automaticamente**). Esse endpoint ignora rascunhos e
+pré-releases, então **uma versão só chega aos usuários quando a release é publicada** e não está marcada como pré-release.
+
+Ao clicar em **Atualizar**, o app baixa `SaveBeforeDeath-<versão>-setup.exe`, confere o hash com o `SHA256SUMS.txt`
+da release, roda o instalador em modo silencioso e fecha. O app reabre sozinho ao fim da instalação. Na versão portátil
+(e no `cargo run`) o botão só abre a página da release. Para isso funcionar:
+
+- o repositório precisa ser público (a consulta é anônima: 60 requisições/hora por IP);
+- os nomes dos assets (`*-setup.exe` e `SHA256SUMS.txt`) não podem mudar;
+- a versão é comparada pelo semver: `1.1.0-1` vem antes de `1.1.0`. O repositório e o intervalo ficam em [`src/update.rs`](src/update.rs).
+
 Para mudar a versão localmente sem publicar:
 
 ```powershell
@@ -103,6 +119,7 @@ src/
   sync.rs          Agendador, sincronização e comandos da interface
   git.rs           Execução do git (fetch, merge, clone)
   remote.rs        Consulta da origin antes do cadastro
+  update.rs        Atualização automática pelas releases do GitHub
   store.rs         Modelos e persistência em JSON
 App.test.tsx       Teste headless da interface (`nsh test`)
 ```

@@ -157,6 +157,9 @@ pub struct Settings {
     /// Ao fechar a janela, continua rodando na bandeja.
     #[serde(default = "yes")]
     pub close_to_tray: bool,
+    /// Procura atualizações nas releases do GitHub a cada 30 min.
+    #[serde(default = "yes")]
+    pub auto_update: bool,
 }
 
 fn yes() -> bool {
@@ -176,7 +179,7 @@ impl Store {
         Self {
             repos: read_json(&dir.join("repos.json")).unwrap_or_default(),
             activity: read_json(&dir.join("activity.json")).unwrap_or_default(),
-            settings: read_json(&dir.join("settings.json")).unwrap_or(Settings { repos_dir: None, close_to_tray: true }),
+            settings: read_json(&dir.join("settings.json")).unwrap_or(Settings { repos_dir: None, close_to_tray: true, auto_update: true }),
         }
     }
 
