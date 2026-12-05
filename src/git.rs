@@ -69,7 +69,10 @@ pub async fn version() -> Result<String, String> {
     git(&["--version"], None).await
 }
 
-/// Página oficial de download do Git.
+/// Página oficial de download do Git (no Linux, a de instalação pelos gerenciadores de pacotes).
+#[cfg(target_os = "linux")]
+pub const DOWNLOAD_URL: &str = "https://git-scm.com/download/linux";
+#[cfg(not(target_os = "linux"))]
 pub const DOWNLOAD_URL: &str = "https://git-scm.com/downloads";
 
 /// Se o git foi encontrado na última verificação. Sem git o app fica bloqueado.
@@ -280,10 +283,13 @@ fn looks_unreachable(err: &str) -> bool {
     .any(|p| e.contains(p))
 }
 
-/// No Windows os objetos do git são somente-leitura; tira o atributo e apaga.
+/// Apaga a pasta do repositório. No Windows os objetos do git são somente-leitura e
+/// impedem a remoção, então o atributo é retirado antes. No Linux/macOS apagar depende
+/// só da permissão da pasta, e mexer no modo dos arquivos daria escrita para todos.
 pub async fn force_remove(path: &Path) -> bool {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
         fn clear_readonly(p: &Path) {
             if let Ok(entries) = std::fs::read_dir(p) {
                 for e in entries.flatten() {
@@ -299,6 +305,7 @@ pub async fn force_remove(path: &Path) -> bool {
                 }
             }
         }
+        #[cfg(windows)]
         clear_readonly(&path);
         std::fs::remove_dir_all(&path).is_ok()
     })

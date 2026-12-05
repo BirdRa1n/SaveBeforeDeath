@@ -742,13 +742,23 @@ fn settings_page(ui: Ui) -> impl IntoElement {
                         .child(button("Alterar…", Kind::Primary, pick_dir)),
                 ))
                 .child(setting(
-                    "Iniciar com o Windows",
-                    small("Abre minimizado na bandeja ao entrar no Windows, para os repositórios continuarem sincronizados."),
+                    if cfg!(windows) { "Iniciar com o Windows" } else { "Iniciar com o sistema" },
+                    small(if cfg!(windows) {
+                        "Abre minimizado na bandeja ao entrar no Windows, para os repositórios continuarem sincronizados."
+                    } else {
+                        "Abre minimizado na bandeja ao entrar na sua sessão, para os repositórios continuarem sincronizados."
+                    }),
                     ui::toggle(move || info.with(|i| i.autostart), toggle_autostart),
                 ))
                 .child(setting(
                     "Continuar na bandeja ao fechar",
-                    small("Fechar a janela mantém a sincronização rodando. Para encerrar, use “Sair” no ícone da bandeja."),
+                    small(if cfg!(windows) {
+                        "Fechar a janela mantém a sincronização rodando. Para encerrar, use “Sair” no ícone da bandeja."
+                    } else {
+                        "Fechar a janela mantém a sincronização rodando. Para encerrar, use “Sair” no ícone da bandeja. \
+                         Se o ícone não aparecer (comum no GNOME sem a extensão AppIndicator), abra o SaveBeforeDeath \
+                         de novo pelo menu de aplicativos para trazer a janela de volta."
+                    }),
                     ui::toggle(move || info.with(|i| i.close_to_tray), move || {
                         let on = !info.get_untracked().close_to_tray;
                         info.update(|i| i.close_to_tray = on);
