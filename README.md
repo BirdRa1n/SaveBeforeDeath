@@ -133,7 +133,7 @@ pré-releases, então **uma versão só chega aos usuários quando a release é 
 
 Ao clicar em **Atualizar**, o app baixa `SaveBeforeDeath-<versão>-setup.exe`, confere o hash com o `SHA256SUMS.txt`
 da release, roda o instalador em modo silencioso e fecha. O app reabre sozinho ao fim da instalação. Na versão portátil
-(e no `cargo run`) o botão só abre a página da release. Para isso funcionar:
+do Windows, no Linux (AppImage e `.tar.gz`) e no `cargo run`, o aviso aparece igual, mas o botão só abre a página da release. Para isso funcionar:
 
 - o repositório precisa ser público (a consulta é anônima: 60 requisições/hora por IP);
 - os nomes dos assets (`*-setup.exe` e `SHA256SUMS.txt`) não podem mudar;

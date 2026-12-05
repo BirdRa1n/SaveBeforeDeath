@@ -7,8 +7,8 @@
 //! - [`launch_installer`] roda o instalador em modo silencioso e reabre o app
 //!   quando ele termina; quem chama encerra o app em seguida.
 //!
-//! A versão portátil (e o `cargo run`) não tem instalador: lá o botão só abre a
-//! página da release ([`is_installed`]).
+//! A versão portátil, o Linux (AppImage/.tar.gz) e o `cargo run` não têm
+//! instalador: lá o botão só abre a página da release ([`is_installed`]).
 
 use std::{io::Read, path::PathBuf, time::Duration};
 
@@ -123,12 +123,19 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
     }
 }
 
-/// O app em execução veio do instalador? (o Inno Setup deixa `unins000.exe` ao lado do `.exe`).
+/// O app em execução veio do instalador do Windows? (o Inno Setup deixa
+/// `unins000.exe` ao lado do `.exe`). No Linux, sempre `false`.
+#[cfg(windows)]
 pub fn is_installed() -> bool {
     std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(|d| d.join("unins000.exe").is_file()))
         .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub fn is_installed() -> bool {
+    false
 }
 
 /// Baixa o instalador para a pasta temporária e confere o SHA-256. Devolve o caminho.
@@ -184,6 +191,7 @@ pub async fn download(update: Update) -> Result<PathBuf, String> {
 /// Roda o instalador em modo silencioso (só a barra de progresso) e, quando ele
 /// termina, reabre o app. O script lê os caminhos de variáveis de ambiente,
 /// então espaços e acentos não precisam de escape. Quem chama deve encerrar o app logo depois.
+#[cfg(windows)]
 pub fn launch_installer(setup: &std::path::Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
 
@@ -206,6 +214,11 @@ pub fn launch_installer(setup: &std::path::Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Não foi possível iniciar o instalador: {e}"))?;
     Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn launch_installer(_setup: &std::path::Path) -> Result<(), String> {
+    Err("A instalação automática só existe no Windows".into())
 }
 
 /// O hash de `name` num `SHA256SUMS.txt` (`<hash>  <arquivo>` por linha).
