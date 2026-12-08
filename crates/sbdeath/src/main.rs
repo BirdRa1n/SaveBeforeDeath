@@ -426,6 +426,7 @@ async fn run(cli: Cli) -> CliResult {
                 description,
                 branch,
                 path: path.map(|p| p.display().to_string()),
+                parent_dir: None,
                 interval_minutes: interval,
             };
             add(&ctx, input, no_sync).await

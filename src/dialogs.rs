@@ -356,6 +356,14 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
     };
 
     let field = |title: &'static str, content: AnyElement| view().flex_1().gap(px(6.0)).child(small(title)).child(content);
+    // Mesma regra de `service::create_repo` (`parent_dir`), sem o sufixo de desempate (`-2`…).
+    let target = move || {
+        let root = path.with(|p| p.trim().to_string());
+        let root = if root.is_empty() { ui.info.with(|i| i.repos_dir.clone()) } else { root };
+        let n = name.with(|n| n.trim().to_string());
+        let n = if n.is_empty() { crate::store::name_from_url(url.with(|u| u.trim().to_string()).as_str()) } else { n };
+        std::path::Path::new(&root).join(crate::store::folder_name(&n)).display().to_string()
+    };
 
     view()
         .absolute()
@@ -432,11 +440,12 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
                                         .flex_row()
                                         .gap_2()
                                         .opacity(if is_edit { 0.6 } else { 1.0 })
-                                        .child(view().flex_1().child(text_field(path, if cfg!(windows) { "Pasta padrão\\<nome>" } else { "Pasta padrão/<nome>" })))
+                                        .child(view().flex_1().child(text_field(path, "Pasta padrão")))
                                         .child(when(!is_edit, move || button("Escolher…", Kind::Default, pick_folder)))
                                         .into_element(),
                                 )),
                         )
+                        .child(when(!is_edit, move || small(move || format!("Será clonado em: {}", target()))))
                         // Linha própria: com muitas branches os chips precisam da largura toda.
                         .child(field("Branch", branch_picker(lookup, branch).into_element()))
                         .child(field(

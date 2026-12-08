@@ -227,7 +227,7 @@ pub fn name_from_url(url: &str) -> String {
         .to_string()
 }
 
-/// Nome seguro para pasta.
+/// Forma normalizada do nome, para buscas (`sbdeath <repo>`).
 pub fn slug(name: &str) -> String {
     let s: String = name
         .chars()
@@ -235,4 +235,25 @@ pub fn slug(name: &str) -> String {
         .collect();
     let s = s.trim_matches(|c| c == '-' || c == '.').to_string();
     if s.is_empty() { "repositorio".into() } else { s }
+}
+
+/// Nome de pasta a partir do nome do repositório: mantém o que o usuário digitou
+/// e troca só o que nenhum sistema aceita (`<>:"/\|?*`, controles, pontos/espaços
+/// nas pontas, nomes reservados do Windows).
+pub fn folder_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '-' } else { c })
+        .collect();
+    let s = s.trim_matches(|c: char| c == '.' || c.is_whitespace()).to_string();
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit());
+    if s.is_empty() {
+        "repositorio".into()
+    } else if reserved {
+        format!("_{s}")
+    } else {
+        s
+    }
 }
