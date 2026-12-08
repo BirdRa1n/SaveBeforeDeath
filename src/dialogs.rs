@@ -355,7 +355,9 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
         });
     };
 
-    let field = |title: &'static str, content: AnyElement| view().flex_1().gap(px(6.0)).child(small(title)).child(content);
+    // `flex_1` só na linha Nome/Pasta: numa coluna ele zera a altura-base e o
+    // conteúdo (ex.: muitas branches) transborda por cima do campo seguinte.
+    let field = |title: &'static str, content: AnyElement| view().gap(px(6.0)).child(small(title)).child(content);
     // Mesma regra de `service::create_repo` (`parent_dir`), sem o sufixo de desempate (`-2`…).
     let target = move || {
         let root = path.with(|p| p.trim().to_string());
@@ -433,7 +435,7 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
                                             name.set(v.to_owned());
                                         })
                                         .into_element(),
-                                ))
+                                ).flex_1())
                                 .child(field(
                                     "Pasta local",
                                     view()
@@ -443,7 +445,7 @@ fn form_dialog(ui: Ui, mode: FormMode, editing: Option<Repo>) -> impl IntoElemen
                                         .child(view().flex_1().child(text_field(path, "Pasta padrão")))
                                         .child(when(!is_edit, move || button("Escolher…", Kind::Default, pick_folder)))
                                         .into_element(),
-                                )),
+                                ).flex_1()),
                         )
                         .child(when(!is_edit, move || small(move || format!("Será clonado em: {}", target()))))
                         // Linha própria: com muitas branches os chips precisam da largura toda.
@@ -502,7 +504,9 @@ fn branch_picker(lookup: Signal<Lookup>, branch: Signal<String>) -> impl IntoEle
         });
         match branches {
             None => text_field(branch, "Padrão do remoto").into_element(),
-            Some((list, default)) => view()
+            // Altura limitada com rolagem própria: o modal não cresce com muitas
+            // branches e todas continuam selecionáveis.
+            Some((list, default)) => scroll().max_h(px(150.0)).child(view()
                 .flex_row()
                 .flex_wrap()
                 .gap(px(6.0))
@@ -520,7 +524,7 @@ fn branch_picker(lookup: Signal<Lookup>, branch: Signal<String>) -> impl IntoEle
                         .on_press(move || branch.set(String::new()))
                         .child(text("Padrão do remoto").text_size(px(12.0))),
                 )
-                .children(list.into_iter().take(12).map(|b| {
+                .children(list.into_iter().map(|b| {
                     let b2 = b.clone();
                     let b3 = b.clone();
                     let is_default = default.as_deref() == Some(b.as_str());
@@ -535,7 +539,7 @@ fn branch_picker(lookup: Signal<Lookup>, branch: Signal<String>) -> impl IntoEle
                         .on_press(move || branch.set(b3.clone()))
                         .child(text(if is_default { format!("{b} (padrão)") } else { b }).text_size(px(12.0)))
                 }))
-                .into_element(),
+                ).into_element(),
         }
     })
 }
