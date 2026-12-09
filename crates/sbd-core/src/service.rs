@@ -73,7 +73,11 @@ pub struct CreateRepo {
     pub name: Option<String>,
     pub description: Option<String>,
     pub branch: Option<String>,
+    /// Pasta exata do clone (relativa à pasta dos repositórios ou absoluta).
     pub path: Option<String>,
+    /// Sem `path`: pasta-mãe onde o clone ganha uma pasta com o nome do repositório
+    /// (`<pasta>/<nome>`, com `-2`, `-3`… se já existir). Vazia = pasta dos repositórios.
+    pub parent_dir: Option<String>,
     pub interval_minutes: Option<u64>,
 }
 
@@ -88,7 +92,7 @@ pub async fn create_repo(db: &Db, default_repos_dir: PathBuf, input: CreateRepo)
     let branch = clean(input.branch);
     validate_branch(branch.as_deref())?;
     let interval = input.interval_minutes.unwrap_or(DEFAULT_INTERVAL_MINUTES).clamp(1, MAX_INTERVAL_MINUTES);
-    let (path, description) = (clean(input.path), clean(input.description));
+    let (path, parent_dir, description) = (clean(input.path), clean(input.parent_dir), clean(input.description));
 
     // Tudo numa transação: as checagens de duplicidade valem mesmo com outro processo gravando.
     let repo = db
@@ -99,12 +103,16 @@ pub async fn create_repo(db: &Db, default_repos_dir: PathBuf, input: CreateRepo)
                 if repos.iter().any(|r| r.url == url && r.branch == branch) {
                     return Err("Esse repositório já está cadastrado".into());
                 }
+                let resolve = |p: String| {
+                    let p = PathBuf::from(p);
+                    if p.is_absolute() { p } else { repos_dir.join(p) }
+                };
                 let path = match path {
-                    Some(p) => {
-                        let p = PathBuf::from(p);
-                        if p.is_absolute() { p } else { repos_dir.join(p) }
+                    Some(p) => resolve(p),
+                    None => {
+                        let root = parent_dir.map(resolve).unwrap_or_else(|| repos_dir.clone());
+                        unique_dir(&root, &store::folder_name(&name), &repos)
                     }
-                    None => unique_dir(&repos_dir, &store::slug(&name), &repos),
                 };
                 if repos.iter().any(|r| Path::new(&r.path) == path) {
                     return Err("Já existe um repositório usando essa pasta".into());

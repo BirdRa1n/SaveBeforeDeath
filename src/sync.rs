@@ -220,12 +220,14 @@ pub async fn inspect_remote(st: Shared, url: String) -> Result<(RemoteInfo, Opti
 
 pub async fn create_repo(st: Shared, input: RepoInput) -> Result<(), String> {
     service::require_git()?;
+    // "Pasta local" do formulário é a pasta-mãe: o clone vai para `<pasta>/<nome>`.
     let input = CreateRepo {
         url: input.url,
         name: input.name,
         description: input.description,
         branch: input.branch,
-        path: input.path,
+        path: None,
+        parent_dir: input.path,
         interval_minutes: Some(input.interval_minutes),
     };
     let repo = service::create_repo(&st.db, st.default_repos_dir.clone(), input).await?;
