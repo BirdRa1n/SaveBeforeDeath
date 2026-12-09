@@ -73,7 +73,7 @@ $iscc = @(
     "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) não encontrado" }
-& $iscc /Q $iss
+& $iscc /Q "/O$pkg" $iss
 if ($LASTEXITCODE -ne 0) { throw "ISCC falhou" }
 if (-not (Test-Path $setup)) { $setup = Get-ChildItem $pkg -Filter '*setup*.exe' -Recurse | Select-Object -First 1 -ExpandProperty FullName }
 if (-not $setup) { throw "Instalador não encontrado depois do ISCC" }
