@@ -28,6 +28,45 @@ em Rust: sem WebView, em um único processo e com cerca de 60 MB de memória.
 - Atualização automática: a cada 30 min o app consulta as releases do GitHub e mostra a faixa
   **Atualização disponível** com o botão **Atualizar** (veja [Atualizações](#atualizações))
 - Bloqueio com instruções quando o Git não está instalado
+- CLI `sbdeath` com as mesmas ações da interface, no mesmo banco (veja [CLI `sbdeath`](#cli-sbdeath)); funciona
+  com o app aberto ou fechado
+
+## CLI `sbdeath`
+
+O `sbdeath` faz pelo terminal tudo o que a interface faz. Os dois usam o mesmo banco de dados, então o CLI pode
+rodar com o app aberto: a janela se atualiza sozinha em até 2 segundos.
+
+| Comando | O que faz |
+| --- | --- |
+| `sbdeath list [--status online\|offline\|error\|paused\|syncing\|pending] [-q texto]` | Lista os repositórios (alias `ls`) |
+| `sbdeath offline` | Lista os repositórios com remoto inacessível |
+| `sbdeath show <repo>` | Detalhes e atividade recente de um repositório |
+| `sbdeath inspect <url>` | Consulta a origin: plataforma, branches, descrição |
+| `sbdeath add <url> [--name] [--description] [-b branch] [--path] [-i 30m\|2h\|1d] [--no-sync]` | Cadastra e faz o primeiro clone |
+| `sbdeath edit <repo> [--name] [--description] [--url] [-b branch] [-i intervalo]` | Altera um repositório (`--branch=` volta à branch padrão) |
+| `sbdeath pause <repo>` / `sbdeath resume <repo>` | Pausa ou retoma a sincronização automática |
+| `sbdeath sync <repo>...` / `sbdeath sync --all` | Sincroniza agora, em paralelo |
+| `sbdeath remove <repo> [--delete-files] [-y]` | Remove o cadastro (e a pasta, se pedido); alias `rm` |
+| `sbdeath open <repo>` / `--repos` / `--data` | Abre a pasta no gerenciador de arquivos |
+| `sbdeath path <repo>` | Mostra o caminho da pasta |
+| `sbdeath activity [-r repo] [-k pull\|clone\|error\|offline\|added\|removed] [-n 20]` | Histórico de atividade |
+| `sbdeath config` / `config set <chave> <valor>` / `config reset <chave>` | Chaves: `repos-dir`, `close-to-tray`, `autostart`, `auto-update` |
+| `sbdeath doctor [--download]` | Verifica git, pastas e banco; `--download` abre a página do Git |
+| `sbdeath gui` | Abre o app (ou traz a janela para a frente) |
+
+- `<repo>` aceita o nome, parte do nome, o nome da pasta, o id ou o começo do id.
+- `--json` em qualquer comando gera saída para scripts; `--data-dir` troca a pasta de dados.
+- Códigos de saída: `0` ok, `1` erro, `2` uso incorreto, `3` git não encontrado, `4` alguma sincronização falhou.
+
+**Onde vem o `sbdeath`:**
+
+- **Windows, instalador:** fica na pasta do app (`%LOCALAPPDATA%\Programs\SaveBeforeDeath`), que o instalador
+  coloca no `PATH` do usuário e tira ao desinstalar. Abra um terminal novo e rode `sbdeath doctor`.
+- **Windows, `.zip` portátil:** `sbdeath.exe` está na pasta, ao lado do app; o `PATH` fica por sua conta.
+- **Linux, `.tar.gz`:** `sbdeath` está na pasta, ao lado do app. Para usar de qualquer lugar:
+  `ln -s "$PWD/sbdeath" ~/.local/bin/sbdeath`. O AppImage traz só o app.
+
+`sbdeath gui` e `sbdeath config set autostart` procuram o app na mesma pasta do `sbdeath`.
 
 ## Requisitos
 
@@ -82,10 +121,16 @@ Rodar:
 cargo run --release
 ```
 
-Testes (Rust e o teste headless da interface em `App.test.tsx`):
+Rodar o CLI:
 
 ```powershell
-cargo test
+cargo run -p sbdeath -- list
+```
+
+Testes (Rust, do app, do núcleo e do CLI, e o teste headless da interface em `App.test.tsx`):
+
+```powershell
+cargo test --workspace
 nsh test
 ```
 
@@ -103,6 +148,19 @@ Gerar o AppImage e o `.tar.gz` do Linux (precisa do
 ```
 
 Os arquivos ficam em `dist/`. Cada sistema só gera os próprios pacotes.
+
+### Dados
+
+Tudo fica num banco SQLite, `savebeforedeath.db`, na pasta de dados (`SBD_DATA_DIR`). Ele usa o modo WAL, então
+o app e o `sbdeath` podem ler e gravar ao mesmo tempo:
+
+- cada alteração é uma transação que mexe só nas linhas necessárias, então nada é sobrescrito;
+- a sincronização de um repositório é reservada no banco e renovada enquanto o git roda; se o processo morrer,
+  a reserva vence em até 2 minutos;
+- o app confere a cada 2 segundos se outro processo gravou algo e atualiza a janela.
+
+Na primeira abertura, os `repos.json`, `activity.json` e `settings.json` das versões anteriores são importados e
+renomeados para `.json.bak`. Um arquivo que não puder ser lido fica como está.
 
 ### Variáveis de ambiente (opcionais, úteis para testes)
 
@@ -153,16 +211,23 @@ Para mudar a versão localmente sem publicar:
 nsh.json           Metadados do app para o nsh (id, versão, instância única)
 assets/icon.png    Ícone do app (1024×1024)
 assets/banner.png  Banner do README (2560×1280)
-src/
+src/               O app (interface nsh)
   main.rs          `cargo run`: abre o app direto no backend nativo (Win32 ou GTK 4)
   lib.rs           Raiz da interface: estado, janela e bandeja
   views.rs         Telas: repositórios, atividade, offline e configurações
   dialogs.rs       Detalhes, formulário, remoção e bloqueio sem Git
   ui.rs            Componentes, ícones e formatação
-  sync.rs          Agendador, sincronização e comandos da interface
+  sync.rs          Agendador, avisos para a interface e comandos da interface
+  update.rs        Atualização automática pelas releases do GitHub
+crates/sbd-core/   Núcleo sem interface, usado pelo app e pelo CLI
+  db.rs            Banco SQLite: tabelas, migrações, importação dos JSON antigos, reserva de sincronização
+  service.rs       Regras: cadastrar, editar, remover, configurar e sincronizar
   git.rs           Execução do git (fetch, merge, clone)
   remote.rs        Consulta da origin antes do cadastro
-  update.rs        Atualização automática pelas releases do GitHub
-  store.rs         Modelos e persistência em JSON
+  store.rs         Modelos (repositório, evento, configurações)
+  paths.rs         Pastas de dados e de repositórios
+  autostart.rs     Iniciar com o sistema (registro no Windows, .desktop no Linux)
+crates/sbdeath/    CLI `sbdeath`
+.github/scripts/sbdeath.iss  Trecho do instalador que põe o sbdeath no PATH
 App.test.tsx       Teste headless da interface (`nsh test`)
 ```

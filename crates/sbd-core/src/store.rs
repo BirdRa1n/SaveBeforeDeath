@@ -1,11 +1,7 @@
-//! Modelo de dados e persistência em JSON (`data/repos.json` e `data/activity.json`).
-
-use std::{collections::VecDeque, path::Path};
+//! Modelo de dados. A persistência fica em `db.rs` (SQLite).
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-
-const MAX_EVENTS: usize = 300;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,6 +16,29 @@ pub enum Status {
     Error,
     /// O `fetch` falhou: remoto removido, sem acesso ou sem rede.
     Offline,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Idle => "idle",
+            Status::Syncing => "syncing",
+            Status::Ok => "ok",
+            Status::Error => "error",
+            Status::Offline => "offline",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "idle" => Status::Idle,
+            "syncing" => Status::Syncing,
+            "ok" => Status::Ok,
+            "error" => Status::Error,
+            "offline" => Status::Offline,
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -123,6 +142,31 @@ pub enum EventKind {
     Offline,
 }
 
+impl EventKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EventKind::Added => "added",
+            EventKind::Removed => "removed",
+            EventKind::Clone => "clone",
+            EventKind::Pull => "pull",
+            EventKind::Error => "error",
+            EventKind::Offline => "offline",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "added" => EventKind::Added,
+            "removed" => EventKind::Removed,
+            "clone" => EventKind::Clone,
+            "pull" => EventKind::Pull,
+            "error" => EventKind::Error,
+            "offline" => EventKind::Offline,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Event {
     pub id: String,
@@ -148,8 +192,8 @@ impl Event {
     }
 }
 
-/// Preferências do usuário (`settings.json`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Preferências do usuário (tabela `settings`, uma linha por chave).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// Pasta onde novos repositórios são clonados. `None` = padrão (Documentos/SaveBeforeDeath).
     #[serde(default)]
@@ -162,60 +206,14 @@ pub struct Settings {
     pub auto_update: bool,
 }
 
+impl Default for Settings {
+    fn default() -> Self {
+        Self { repos_dir: None, close_to_tray: true, auto_update: true }
+    }
+}
+
 fn yes() -> bool {
     true
-}
-
-#[derive(Default)]
-pub struct Store {
-    pub repos: Vec<Repo>,
-    /// Mais recentes primeiro.
-    pub activity: VecDeque<Event>,
-    pub settings: Settings,
-}
-
-impl Store {
-    pub fn load(dir: &Path) -> Self {
-        Self {
-            repos: read_json(&dir.join("repos.json")).unwrap_or_default(),
-            activity: read_json(&dir.join("activity.json")).unwrap_or_default(),
-            settings: read_json(&dir.join("settings.json")).unwrap_or(Settings { repos_dir: None, close_to_tray: true, auto_update: true }),
-        }
-    }
-
-    pub fn save(&self, dir: &Path) {
-        write_json(&dir.join("repos.json"), &self.repos);
-        write_json(&dir.join("activity.json"), &self.activity);
-        write_json(&dir.join("settings.json"), &self.settings);
-    }
-
-    pub fn push_event(&mut self, e: Event) {
-        self.activity.push_front(e);
-        self.activity.truncate(MAX_EVENTS);
-    }
-}
-
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> Option<T> {
-    let text = std::fs::read_to_string(path).ok()?;
-    match serde_json::from_str(&text) {
-        Ok(v) => Some(v),
-        Err(e) => {
-            eprintln!("⚠  não foi possível ler {}: {e}", path.display());
-            None
-        }
-    }
-}
-
-/// Escrita atômica: grava em arquivo temporário e renomeia.
-fn write_json<T: Serialize>(path: &Path, value: &T) {
-    let tmp = path.with_extension("json.tmp");
-    let result = serde_json::to_vec_pretty(value)
-        .map_err(std::io::Error::other)
-        .and_then(|bytes| std::fs::write(&tmp, bytes))
-        .and_then(|_| std::fs::rename(&tmp, path));
-    if let Err(e) = result {
-        eprintln!("⚠  falha ao salvar {}: {e}", path.display());
-    }
 }
 
 /// `https://github.com/dono/projeto.git` → `projeto`

@@ -31,3 +31,8 @@ Update-First 'nsh.json' '"version"\s*:\s*"[^"]*"' "`"version`": `"$Version`""
 Update-First 'Cargo.toml' '^version\s*=\s*"[^"]*"' "version = `"$Version`""
 # Entrada do próprio pacote no Cargo.lock.
 Update-First 'Cargo.lock' '(?<=name = "save-before-death"\r?\nversion = ")[^"]*(?=")' $Version
+# O núcleo e o CLI acompanham a versão do app (`sbdeath --version`).
+foreach ($crate in 'sbd-core', 'sbdeath') {
+    Update-First "crates/$crate/Cargo.toml" '^version\s*=\s*"[^"]*"' "version = `"$Version`""
+    Update-First 'Cargo.lock' "(?<=name = `"$crate`"\r?\nversion = `")[^`"]*(?=`")" $Version
+}

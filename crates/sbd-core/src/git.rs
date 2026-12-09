@@ -150,7 +150,7 @@ pub async fn ls_remote(url: &str) -> Result<(Option<String>, Vec<String>), Strin
 }
 
 pub fn first_error_line(err: &str) -> String {
-    crate::sync::first_line(err)
+    first_line(err)
 }
 
 pub async fn sync(repo: &Repo) -> Result<SyncOutcome, SyncError> {
@@ -311,4 +311,19 @@ pub async fn force_remove(path: &Path) -> bool {
     })
     .await
     .unwrap_or(false)
+}
+
+/// Linha mais útil da saída do git: prefere `fatal:`/`error:` à primeira linha.
+pub fn first_line(s: &str) -> String {
+    let lines: Vec<&str> = s.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    lines
+        .iter()
+        .find(|l| l.starts_with("fatal:") || l.starts_with("error:"))
+        .or_else(|| lines.iter().find(|l| !l.starts_with("Cloning into")))
+        .or(lines.first())
+        .copied()
+        .unwrap_or("erro desconhecido")
+        .chars()
+        .take(200)
+        .collect()
 }

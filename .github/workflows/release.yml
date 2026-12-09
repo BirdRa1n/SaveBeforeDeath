@@ -95,7 +95,7 @@ jobs:
         run: choco install innosetup -y --no-progress
 
       - name: Testes
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
       - name: Instalador
         run: ./.github/scripts/package.ps1 -Version $env:VERSION
@@ -151,7 +151,7 @@ jobs:
           chmod +x "$HOME/.local/bin/appimagetool"
 
       - name: Testes
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
       - name: Pacotes (.tar.gz e AppImage)
         run: ./.github/scripts/package-linux.sh "$VERSION"
@@ -198,7 +198,7 @@ jobs:
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add nsh.json Cargo.toml Cargo.lock
+          git add nsh.json Cargo.toml Cargo.lock crates/sbd-core/Cargo.toml crates/sbdeath/Cargo.toml
           git diff --cached --quiet
           if ($LASTEXITCODE -ne 0) {
             git commit -m "chore(release): $env:TAG"

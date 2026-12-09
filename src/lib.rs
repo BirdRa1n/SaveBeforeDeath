@@ -5,13 +5,13 @@
 //! (Win32/Direct2D), sem WebView nem QuickJS.
 
 mod dialogs;
-mod git;
-mod remote;
-mod store;
 mod sync;
 mod ui;
 mod update;
 mod views;
+
+// O núcleo (banco, git, regras) é compartilhado com o CLI `sbdeath`.
+use sbd_core::{remote, store};
 
 use chrono::{DateTime, Utc};
 use nsh_core::desktop::WindowAttributes;
@@ -218,16 +218,16 @@ impl Ui {
         });
     }
 
-    /// Relê o store (o equivalente ao `refresh()` do app.js).
-    fn reload(&self, store: &store::Store, st: &sync::AppState, repos_dir: String) {
-        self.repos.set(store.repos.clone());
-        self.activity.set(store.activity.iter().cloned().collect());
+    /// Mostra o que foi lido do banco (o equivalente ao `refresh()` do app.js).
+    fn reload(&self, snap: sync::Snapshot, st: &sync::AppState) {
+        self.repos.set(snap.repos);
+        self.activity.set(snap.activity);
         let mut info = self.info.get_untracked();
-        info.repos_dir = repos_dir;
+        info.repos_dir = snap.repos_dir;
         info.default_repos_dir = st.default_repos_dir.display().to_string();
         info.data_dir = st.data_dir.display().to_string();
-        info.close_to_tray = store.settings.close_to_tray;
-        info.auto_update = store.settings.auto_update;
+        info.close_to_tray = snap.settings.close_to_tray;
+        info.auto_update = snap.settings.auto_update;
         self.info.set(info);
     }
 }
@@ -360,26 +360,35 @@ pub fn App() -> impl IntoElement {
         update_phase: signal(update::Phase::Idle),
         update_checking: signal(false),
     };
-    if let Ok(store) = st.store.try_read() {
-        let dir = store.settings.repos_dir.clone().unwrap_or_else(|| st.default_repos_dir.display().to_string());
-        ui.reload(&store, &st, dir);
+    if let Some(snap) = st.snapshot_now() {
+        ui.reload(snap, &st);
+    }
+    if let Some(e) = st.startup_error.clone() {
+        ui.toast(e, true);
     }
 
     // Iniciado junto com o sistema (autostart) → fica só na bandeja.
     let open = signal(!std::env::args().any(|a| a == sync::MINIMIZED_ARG));
     OPEN.with(|o| o.set(Some(open)));
 
-    // Agendador em segundo plano (threads do tokio).
+    // Agendador em segundo plano (threads do tokio) e o aviso de mudanças
+    // feitas por outro processo (o CLI `sbdeath`) no mesmo banco.
     run_bg(sync::scheduler(st.clone()));
+    run_bg(sync::watch_external_changes(st.clone()));
 
-    // "state-changed": relê o store sempre que o backend avisa.
+    // "state-changed": relê o banco sempre que o backend avisa. A leitura roda
+    // nas threads do tokio; a interface só recebe o resultado.
     {
         let st = st.clone();
         spawn(async move {
             let mut rx = st.subscribe();
             while rx.changed().await.is_ok() {
-                let dir = st.repos_dir().await.display().to_string();
-                ui.reload(&*st.store.read().await, &st, dir);
+                let s = st.clone();
+                match background(async move { s.snapshot().await }).await {
+                    Ok(Ok(snap)) => ui.reload(snap, &st),
+                    Ok(Err(e)) => log::error!("{e}"),
+                    Err(e) => log::error!("{e}"),
+                }
             }
         });
     }

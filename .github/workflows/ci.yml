@@ -47,7 +47,7 @@ jobs:
         run: choco install innosetup -y --no-progress
 
       - name: Testes (cargo test)
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
       - name: Instalador
         run: |
@@ -98,7 +98,7 @@ jobs:
           chmod +x "$HOME/.local/bin/appimagetool"
 
       - name: Testes (cargo test)
-        run: cargo test --locked
+        run: cargo test --workspace --locked
 
       - name: Pacotes (.tar.gz e AppImage)
         run: ./.github/scripts/package-linux.sh "$(jq -r .version nsh.json)"
