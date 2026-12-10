@@ -7,6 +7,7 @@
 
 mod fmt;
 mod system;
+mod web;
 mod winpath;
 
 use std::{
@@ -164,6 +165,30 @@ enum Cmd {
     },
     /// Abre o app desktop
     Gui,
+    /// Painel de gerenciamento pelo navegador (para servidores); também sincroniza no intervalo
+    #[command(args_conflicts_with_subcommands = true)]
+    Web {
+        #[command(subcommand)]
+        action: Option<WebCmd>,
+        /// Endereço onde escutar; use 0.0.0.0 para aceitar conexões da rede
+        #[arg(long, default_value = "127.0.0.1", env = "SBD_WEB_HOST")]
+        host: String,
+        /// Porta
+        #[arg(long, short, default_value_t = 7878, env = "SBD_WEB_PORT")]
+        port: u16,
+        /// Não sincroniza automaticamente (só o painel)
+        #[arg(long)]
+        no_scheduler: bool,
+        /// Nome de host aceito no modo sem senha, além de IPs e localhost (pode repetir)
+        #[arg(long = "allowed-host", value_name = "HOST")]
+        allowed_hosts: Vec<String>,
+        /// Usa o IP do cabeçalho X-Forwarded-For (só atrás de um proxy reverso)
+        #[arg(long)]
+        trust_proxy: bool,
+        /// Marca o cookie de sessão como Secure (quando servido por HTTPS)
+        #[arg(long)]
+        secure_cookie: bool,
+    },
     /// Usado pelo instalador do Windows (não aparece na ajuda)
     #[command(name = "__installer", hide = true)]
     Installer {
@@ -184,6 +209,16 @@ enum InstallerCmd {
     PathRemove {
         #[arg(long)]
         dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum WebCmd {
+    /// Apaga usuário e senha do painel web; o próximo acesso pede para configurar de novo
+    Reset {
+        /// Não pede confirmação
+        #[arg(long, short)]
+        yes: bool,
     },
 }
 
@@ -463,6 +498,11 @@ async fn run(cli: Cli) -> CliResult {
         }
         Cmd::Activity { repo, kind, limit } => activity(&ctx, repo, kind, limit).await,
         Cmd::Config { action } => config(&ctx, action).await,
+        Cmd::Web { action: Some(WebCmd::Reset { yes }), .. } => web_reset(&ctx, yes),
+        Cmd::Web { action: None, host, port, no_scheduler, allowed_hosts, trust_proxy, secure_cookie } => {
+            let opts = web::Options { host, port, scheduler: !no_scheduler, allowed_hosts, trust_proxy, secure_cookie };
+            Ok(web::serve(ctx.db.clone(), ctx.data_dir.clone(), ctx.default_repos_dir.clone(), opts).await?)
+        }
         Cmd::Doctor { .. } | Cmd::Gui | Cmd::Installer { .. } => unreachable!(),
     }
 }
@@ -944,6 +984,33 @@ fn finish_syncs(ctx: &Ctx, results: Vec<SyncResult>) -> CliResult {
     } else {
         Ok(())
     }
+}
+
+// ───────────────────────── painel web ─────────────────────────
+
+fn web_reset(ctx: &Ctx, yes: bool) -> CliResult {
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            return Err(Fail::usage("confirme com --yes para apagar as credenciais sem perguntar"));
+        }
+        print!("Apagar usuário e senha do painel web? Quem acessar primeiro com o novo código poderá defini-los. [s/N] ");
+        let _ = std::io::stdout().flush();
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
+        if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
+            println!("Cancelado.");
+            return Ok(());
+        }
+    }
+    let code = web::auth::reset(&ctx.data_dir)?;
+    if ctx.json {
+        print_json(&json!({ "reset": true, "setup_code": code }));
+    } else {
+        println!("✓ Credenciais do painel web apagadas.");
+        println!("  Código de configuração: {code}");
+        println!("  Abra o painel para definir o novo acesso (sessões abertas deixam de valer).");
+    }
+    Ok(())
 }
 
 // ───────────────────────── configurações ─────────────────────────
