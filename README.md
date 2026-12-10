@@ -30,6 +30,8 @@ em Rust: sem WebView, em um único processo e com cerca de 60 MB de memória.
 - Bloqueio com instruções quando o Git não está instalado
 - CLI `sbdeath` com as mesmas ações da interface, no mesmo banco (veja [CLI `sbdeath`](#cli-sbdeath)); funciona
   com o app aberto ou fechado
+- Painel web `sbdeath web` para servidores sem interface gráfica, com o mesmo visual do app, usuário e senha e
+  sincronização automática (veja [Painel web](#painel-web-sbdeath-web))
 
 ## CLI `sbdeath`
 
@@ -53,6 +55,8 @@ rodar com o app aberto: a janela se atualiza sozinha em até 2 segundos.
 | `sbdeath config` / `config set <chave> <valor>` / `config reset <chave>` | Chaves: `repos-dir`, `close-to-tray`, `autostart`, `auto-update` |
 | `sbdeath doctor [--download]` | Verifica git, pastas e banco; `--download` abre a página do Git |
 | `sbdeath gui` | Abre o app (ou traz a janela para a frente) |
+| `sbdeath web [--host] [-p porta] [--no-scheduler]` | Painel de gerenciamento pelo navegador (veja [Painel web](#painel-web-sbdeath-web)) |
+| `sbdeath web reset [-y]` | Apaga usuário e senha do painel web e gera um novo código de configuração |
 
 - `<repo>` aceita o nome, parte do nome, o nome da pasta, o id ou o começo do id.
 - `--json` em qualquer comando gera saída para scripts; `--data-dir` troca a pasta de dados.
@@ -67,6 +71,66 @@ rodar com o app aberto: a janela se atualiza sozinha em até 2 segundos.
   `ln -s "$PWD/sbdeath" ~/.local/bin/sbdeath`. O AppImage traz só o app.
 
 `sbdeath gui` e `sbdeath config set autostart` procuram o app na mesma pasta do `sbdeath`.
+
+## Painel web (`sbdeath web`)
+
+Para servidores Linux sem interface gráfica: `sbdeath web` sobe um painel no navegador com as mesmas telas do app
+(Repositórios, Atividade, Offline, Configurações, detalhes, adicionar/editar/remover) e o mesmo agendador, então
+este processo é quem mantém os repositórios sincronizados enquanto estiver rodando (`--no-scheduler` desliga).
+Usa o mesmo banco do app e do CLI.
+
+```bash
+sbdeath web                         # só nesta máquina: http://127.0.0.1:7878
+sbdeath web --host 0.0.0.0 -p 7878  # acessível pela rede
+```
+
+**Primeiro acesso:** o terminal mostra um **código de configuração** (também gravado em `web-setup-code`, na pasta
+de dados). Ao abrir o painel, informe o código e defina usuário e senha. Sem o código ninguém consegue configurar
+o painel antes de você. É possível escolher **não exigir senha**, mas aí qualquer pessoa que alcance a porta pode
+cadastrar, remover e **apagar** repositórios: o painel mostra o aviso na configuração e uma faixa permanente
+enquanto estiver assim. Esqueceu a senha? Rode `sbdeath web reset` no servidor.
+
+| Opção | O que faz |
+| --- | --- |
+| `--host` (`SBD_WEB_HOST`) | Endereço onde escutar. Padrão `127.0.0.1`; `0.0.0.0` aceita conexões da rede |
+| `-p`, `--port` (`SBD_WEB_PORT`) | Porta (padrão `7878`) |
+| `--no-scheduler` | Só o painel, sem sincronização automática |
+| `--secure-cookie` | Cookie de sessão só por HTTPS (use atrás de um proxy com TLS) |
+| `--trust-proxy` | Usa o IP do `X-Forwarded-For` no limite de tentativas (só atrás de um proxy reverso) |
+| `--allowed-host <nome>` | No modo sem senha, nome de host aceito além de IPs e `localhost` |
+
+**Segurança:**
+
+- A senha fica só como hash Argon2id em `web-auth.json` (permissão `0600`), separado do banco.
+- Sessão em cookie `HttpOnly` e `SameSite=Strict`, que expira após 12 h sem uso. Trocar a senha ou rodar
+  `sbdeath web reset` encerra todas as sessões.
+- Depois de 5 senhas erradas o IP espera 1 min, e o tempo dobra a cada nova falha (até 1 h).
+- Toda ação exige um cabeçalho próprio e a mesma origem (proteção contra CSRF), e as páginas saem com
+  Content-Security-Policy restritiva.
+- No modo sem senha, o painel só responde a `localhost`, a IPs e aos nomes de `--allowed-host` (contra DNS rebinding).
+- O painel não tem HTTPS próprio: na rede, coloque um proxy reverso com TLS na frente (nginx, Caddy) e use
+  `--secure-cookie`. Outra opção é deixar em `127.0.0.1` e acessar por túnel SSH:
+  `ssh -L 7878:127.0.0.1:7878 usuario@servidor`.
+
+**Como serviço (systemd):** crie `/etc/systemd/system/sbdeath-web.service` (troque o usuário e o caminho):
+
+```ini
+[Unit]
+Description=SaveBeforeDeath (painel web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=usuario
+ExecStart=/home/usuario/.local/bin/sbdeath web --host 127.0.0.1 --port 7878
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Depois: `sudo systemctl enable --now sbdeath-web`. O código do primeiro acesso aparece em
+`journalctl -u sbdeath-web` e no arquivo `web-setup-code`.
 
 ## Requisitos
 
