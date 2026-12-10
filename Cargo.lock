@@ -2580,7 +2580,7 @@ dependencies = [
 
 [[package]]
 name = "save-before-death"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "env_logger",
@@ -2601,7 +2601,7 @@ dependencies = [
 
 [[package]]
 name = "sbd-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "sbdeath"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "clap",
