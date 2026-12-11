@@ -488,6 +488,27 @@
       "hint": "To change it: sbdeath lang <language>",
       "changed": "Language: {language}"
     },
+    "web": {
+      "about": "Management panel in the browser (for servers); also syncs on the interval",
+      "arg": {
+        "host": "Address to listen on; use 0.0.0.0 to accept connections from the network",
+        "port": "Port",
+        "no_scheduler": "Do not sync automatically (panel only)",
+        "allowed_hosts": "Host name accepted in no-password mode, besides IPs and localhost (repeatable)",
+        "trust_proxy": "Use the IP from the X-Forwarded-For header (only behind a reverse proxy)",
+        "secure_cookie": "Mark the session cookie as Secure (when served over HTTPS)"
+      },
+      "reset": {
+        "about": "Deletes the web panel user and password; the next access asks to set them up again",
+        "arg": {
+          "yes": "Do not ask for confirmation"
+        },
+        "need_yes": "confirm with --yes to delete the credentials without asking",
+        "ask": "Delete the web panel user and password? Whoever first opens the panel with the new code can set them. [y/N]",
+        "done": "Web panel credentials deleted.",
+        "next": "Open the panel to set up the new access (open sessions stop working)."
+      }
+    },
     "done": {
       "updated": "Updated",
       "paused": "Paused",
@@ -514,6 +535,161 @@
       "path_read": "could not read the PATH: {error}",
       "path_write": "could not write the PATH: {error}",
       "windows_only": "only used by the Windows installer"
+    }
+  },
+  "web": {
+    "loading": "Loading…",
+    "noscript": "The SaveBeforeDeath panel needs JavaScript.",
+    "retry": "Try again",
+    "search": "Search",
+    "close": "Close",
+    "logout": "Log out",
+    "set_password": "Set password",
+    "check_git": "Check git",
+    "copy_failed": "Could not copy",
+    "scheduler_off": "Scheduler off",
+    "git_found": "Git found: {version}",
+    "git_still_missing": "Git still not found",
+    "git_missing_desc": "Install git (e.g. sudo apt install git). Syncs stay stopped until then.",
+    "sync_repo_now": "Sync {name} now",
+    "details_of": "Details of {name}",
+    "removed": "Removed: {name}",
+    "removed_files": "Removed and folder deleted: {name}",
+    "removed_kept": "Removed: {name} (the folder was not deleted: it does not exist or is not a git repository)",
+    "open_banner": {
+      "title": "Access without a password",
+      "desc": "Anyone who can reach this address can manage and delete the repositories."
+    },
+    "setup": {
+      "title": "Set up access",
+      "subtitle": "First access to this server. Choose who can manage the repositories from here.",
+      "code": "Setup code",
+      "code_hint": "Shown in the terminal where the server was started (sbdeath web) and in the web-setup-code file in the data folder.",
+      "protect": "How to protect the panel",
+      "submit": "Save and sign in",
+      "err_code": "Enter the setup code.",
+      "done": "Access set up",
+      "done_open": "Panel set up without a password"
+    },
+    "login": {
+      "submit": "Sign in",
+      "subtitle": "SaveBeforeDeath management panel on this server.",
+      "busy": "Signing in…",
+      "err_empty": "Enter user and password."
+    },
+    "access": {
+      "password": "User and password",
+      "password_desc": "Recommended. Only who knows the password can access the panel.",
+      "open": "No password",
+      "open_desc": "Anyone who opens the address controls the panel.",
+      "warn_title": "A panel without a password is not safe",
+      "warn_1": "Anyone who can reach this address can register, change and remove repositories — including deleting the local copies from disk.",
+      "warn_2": "They can also make the server clone any URL and choose which folder to write to.",
+      "warn_3": "Use it only on an isolated, trusted network, or with the server listening on 127.0.0.1 (access through an SSH tunnel).",
+      "accept": "I understand the risks and want to leave the panel without a password.",
+      "protect_title": "Protect the panel",
+      "change_title": "Change access",
+      "sessions_end": "Other open sessions will be ended.",
+      "now_open": "The panel now has NO password",
+      "updated": "Access updated"
+    },
+    "form": {
+      "user": "User",
+      "password": "Password",
+      "password_min": "Password (min. {min} characters)",
+      "password_confirm": "Confirm password",
+      "password_current": "Current password",
+      "err_accept": "Check the box confirming you understand the risks.",
+      "err_user": "Enter the user.",
+      "err_user_spaces": "The user cannot contain spaces.",
+      "err_password_short": "The password needs at least {min} characters.",
+      "err_mismatch": "The passwords do not match.",
+      "err_current": "Enter the current password.",
+      "parent_folder": "Local folder (parent folder, optional)",
+      "branches_shown": "Showing {shown} of {total} branches.",
+      "unreachable": "Did not respond: {error}. You can register it anyway."
+    },
+    "confirm": {
+      "body": "\"{name}\" will no longer be synced. By default the local folder is kept.",
+      "delete_files": "Also delete the local folder"
+    },
+    "settings": {
+      "subtitle": "This panel controls the SaveBeforeDeath installed on this server. Nothing leaves it besides git fetch itself.",
+      "language_desc": "The same setting as the desktop app and the sbdeath CLI. Automatic follows the server's system language.",
+      "access": "Panel access",
+      "change_access": "Change access…",
+      "open_warning": "No password: anyone who can reach this address controls the panel.",
+      "open_hint": "Recommended: set a user and a password.",
+      "protected": "Protected by user and password. Signed in as {user}.",
+      "sessions": "Sessions expire after 12 h without use. Forgot the password? On the server, run: sbdeath web reset",
+      "scheduler": "Automatic sync",
+      "scheduler_on": "On: while sbdeath web is running, every 10 s it checks which repositories are due and runs git fetch.",
+      "scheduler_off": "Off (--no-scheduler): repositories only sync with the \"Sync\" button, the desktop app or sbdeath sync.",
+      "how_desc": "If the fetch fails, the repository is marked offline and the local copy is kept. If it works, the commits are applied with git merge --ff-only (never overwrites local changes)."
+    },
+    "banner": {
+      "title": "SaveBeforeDeath — web panel {version}",
+      "address": "Address",
+      "listening": "Listening on",
+      "local_only": "this machine only",
+      "network": "reachable from the network",
+      "scheduler": "Scheduler",
+      "scheduler_on": "on — syncs each repository on its interval",
+      "scheduler_off": "off (--no-scheduler)",
+      "git_missing": "NOT FOUND — syncs stay stopped until git is installed",
+      "server_ip": "SERVER-IP",
+      "first_access": "First access: open the address and choose a user and password.",
+      "setup_code": "Setup code: {code}",
+      "code_file": "(also in {path})",
+      "open_warning": "WARNING: access WITHOUT A PASSWORD. Anyone who can reach this port can register, remove and delete repositories.",
+      "open_network": "The server is reachable from the network. Set a password in Settings or run with --host 127.0.0.1.",
+      "https_tip": "Tip: on a network, use a reverse proxy with HTTPS (nginx, Caddy) and --secure-cookie, so the password does not travel in plain text.",
+      "stop_hint": "Ctrl+C to stop.",
+      "stopped": "Server stopped."
+    },
+    "log": {
+      "configured": "access set up ({mode}) from {ip}",
+      "changed": "access changed to {mode} by {user} ({ip})",
+      "login_refused": "login refused for \"{user}\" from {ip}",
+      "mode_open": "without a password",
+      "mode_password": "with a password"
+    },
+    "err": {
+      "offline": "No connection to the server",
+      "status": "Error {status}",
+      "no_git": "Git not found on the server",
+      "bad_address": "invalid address {address}: {error}",
+      "listen": "could not listen on {address}: {error}",
+      "server": "server error: {error}",
+      "no_route": "route not found",
+      "not_found": "Not found",
+      "host_not_allowed": "Host \"{host}\" is not allowed in no-password mode. Use the IP or run the server with --allowed-host {host}.",
+      "csrf_header": "request without the X-SBD-Request header",
+      "origin": "request origin not allowed",
+      "setup_first": "set up access first",
+      "login": "sign in",
+      "session_expired": "session expired; sign in again",
+      "accept_risk": "Confirm that you understand the risk of leaving the panel without a password",
+      "already_configured": "Access is already set up. Sign in.",
+      "not_configured": "Access has not been set up yet",
+      "too_many": "Too many attempts. Try again in {seconds} s.",
+      "code_missing": "setup code not found; restart the server",
+      "code_invalid": "Invalid setup code. It is shown in the terminal where the server was started.",
+      "wrong_login": "Wrong user or password",
+      "wrong_current": "Wrong current password",
+      "content_type": "use Content-Type: application/json",
+      "too_large": "body too large",
+      "bad_json": "invalid JSON: {error}",
+      "random": "random generator unavailable: {error}",
+      "hash": "could not hash the password: {error}",
+      "user_too_long": "The user can have up to {max} characters",
+      "password_too_long": "The password can have up to {max} bytes",
+      "auth_corrupt": "{path} is corrupted ({error}); run `sbdeath web reset`",
+      "auth_incomplete": "{path} is incomplete; run `sbdeath web reset`",
+      "read": "could not read {path}: {error}",
+      "write": "could not write {path}: {error}",
+      "delete": "could not delete {path}: {error}",
+      "bad_folder": "invalid folder"
     }
   }
 }

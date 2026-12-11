@@ -35,9 +35,10 @@ use axum::{
 use chrono::Utc;
 use sbd_core::{
     db::{self, Db},
-    git, remote,
+    git, i18n, remote,
     service::{self, CreateRepo, UpdateRepo},
     store::{Repo, Status},
+    t,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -125,12 +126,12 @@ pub async fn serve(db: Db, data_dir: PathBuf, default_repos_dir: PathBuf, opts: 
 
     let addrs: Vec<SocketAddr> = tokio::net::lookup_host((opts.host.as_str(), opts.port))
         .await
-        .map_err(|e| format!("endereço inválido {}:{}: {e}", opts.host, opts.port))?
+        .map_err(|e| t!("web.err.bad_address", address = format!("{}:{}", opts.host, opts.port), error = e))?
         .collect();
-    let addr = *addrs.first().ok_or("endereço inválido")?;
+    let addr = *addrs.first().ok_or_else(|| t!("web.err.bad_address", address = format!("{}:{}", opts.host, opts.port), error = "-"))?;
     let listener = tokio::net::TcpListener::bind(addr)
         .await
-        .map_err(|e| format!("não foi possível escutar em {addr}: {e}"))?;
+        .map_err(|e| t!("web.err.listen", address = addr, error = e))?;
     let local = listener.local_addr().map_err(|e| e.to_string())?;
     let loopback = local.ip().is_loopback();
 
@@ -163,48 +164,50 @@ pub async fn serve(db: Db, data_dir: PathBuf, default_repos_dir: PathBuf, opts: 
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
         .await
-        .map_err(|e| format!("erro no servidor: {e}"))?;
-    println!("Servidor encerrado.");
+        .map_err(|e| t!("web.err.server", error = e))?;
+    println!("{}", t!("web.banner.stopped"));
     Ok(())
 }
 
 fn print_banner(st: &AppState, local: SocketAddr, loopback: bool, cfg: Option<&AuthConfig>, code: Option<&str>, git: Option<&str>) {
-    let shown_host = if local.ip().is_unspecified() { "IP-DO-SERVIDOR".to_string() } else { fmt_host(local.ip()) };
+    let shown_host = if local.ip().is_unspecified() { t!("web.banner.server_ip") } else { fmt_host(local.ip()) };
     let url = format!("{}://{shown_host}:{}", if st.opts.secure_cookie { "https" } else { "http" }, local.port());
-    println!("SaveBeforeDeath — painel web {}", env!("CARGO_PKG_VERSION"));
-    println!("  Endereço:     {url}");
-    println!("  Escutando em: {local}{}", if loopback { " (só esta máquina)" } else { " (acessível pela rede)" });
+    let reach = if loopback { t!("web.banner.local_only") } else { t!("web.banner.network") };
+    let scheduler = if st.opts.scheduler { t!("web.banner.scheduler_on") } else { t!("web.banner.scheduler_off") };
+    let git = git.map(str::to_string).unwrap_or_else(|| t!("web.banner.git_missing"));
+    println!("{}", t!("web.banner.title", version = env!("CARGO_PKG_VERSION")));
     println!(
-        "  Agendador:    {}",
-        if st.opts.scheduler { "ligado — sincroniza cada repositório no seu intervalo" } else { "desligado (--no-scheduler)" }
+        "{}",
+        crate::fmt::kv(&[
+            (t!("web.banner.address"), url),
+            (t!("web.banner.listening"), format!("{local} ({reach})")),
+            (t!("web.banner.scheduler"), scheduler),
+            ("Git".to_string(), git),
+            (t!("cli.config.data_dir"), st.data_dir.display().to_string()),
+        ])
     );
-    println!("  Git:          {}", git.unwrap_or("NÃO ENCONTRADO — as sincronizações ficam paradas até instalar o git"));
-    println!("  Dados:        {}", st.data_dir.display());
     match (cfg, code) {
         (None, Some(code)) => {
             println!();
-            println!("  Primeiro acesso: abra o endereço e defina usuário e senha.");
-            println!("  Código de configuração: {code}");
-            println!("  (também em {})", auth::code_path(&st.data_dir).display());
+            println!("  {}", t!("web.banner.first_access"));
+            println!("  {}", t!("web.banner.setup_code", code = code));
+            println!("  {}", t!("web.banner.code_file", path = auth::code_path(&st.data_dir).display()));
         }
         (Some(c), _) if c.mode == Mode::Open => {
             println!();
-            println!("  ⚠ ATENÇÃO: acesso SEM SENHA. Qualquer pessoa que alcance esta porta pode");
-            println!("    cadastrar, remover e apagar repositórios.");
+            println!("  ⚠ {}", t!("web.banner.open_warning"));
             if !loopback {
-                println!("    O servidor está acessível pela rede. Defina uma senha em Configurações");
-                println!("    ou rode com --host 127.0.0.1.");
+                println!("    {}", t!("web.banner.open_network"));
             }
         }
         _ => {}
     }
     if !loopback && !st.opts.secure_cookie {
         println!();
-        println!("  Dica: na rede, use um proxy reverso com HTTPS (nginx, Caddy) e --secure-cookie,");
-        println!("  para a senha não trafegar em texto puro.");
+        println!("  {}", t!("web.banner.https_tip"));
     }
     println!();
-    println!("Ctrl+C para encerrar.");
+    println!("{}", t!("web.banner.stop_hint"));
 }
 
 fn fmt_host(ip: IpAddr) -> String {
@@ -237,6 +240,7 @@ async fn shutdown_signal() {
 
 fn router(state: St) -> Router {
     let api = Router::new()
+        .route("/i18n", get(i18n_texts))
         .route("/auth/status", get(auth_status))
         .route("/auth/setup", post(auth_setup))
         .route("/auth/login", post(auth_login))
@@ -251,19 +255,56 @@ fn router(state: St) -> Router {
         .route("/sync-all", post(sync_all))
         .route("/settings", axum::routing::put(put_settings))
         .route("/git/check", post(git_check))
-        .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "rota não encontrada") });
+        .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, t!("web.err.no_route")) });
 
     Router::new()
-        .route("/", get(|| async { asset(INDEX_HTML, "text/html; charset=utf-8") }))
+        .route("/", get(index_html))
         .route("/assets/app.js", get(|| async { asset(APP_JS, "text/javascript; charset=utf-8") }))
         .route("/assets/app.css", get(|| async { asset(APP_CSS, "text/css; charset=utf-8") }))
         .route("/favicon.svg", get(|| async { asset(FAVICON, "image/svg+xml") }))
         .nest("/api", api)
-        .fallback(|| async { (StatusCode::NOT_FOUND, "Não encontrado") })
+        .fallback(|| async { (StatusCode::NOT_FOUND, t!("web.err.not_found")) })
         .layer(middleware::from_fn_with_state(state.clone(), guard))
         .layer(middleware::map_response(security_headers))
         .layer(DefaultBodyLimit::max(BODY_LIMIT))
         .with_state(state)
+}
+
+/// A página inicial no idioma atual: `lang` do HTML e os textos de antes do JavaScript carregar.
+async fn index_html() -> Response {
+    let lang = i18n::current();
+    let html = INDEX_HTML
+        .replace("{{lang}}", lang.iso)
+        .replace("{{loading}}", &escape_html(&t!("web.loading")))
+        .replace("{{noscript}}", &escape_html(&t!("web.noscript")));
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html).into_response()
+}
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+/// O idioma escolhido pode mudar a qualquer momento (pelo app, pelo `sbdeath lang`
+/// ou pelas Configurações do painel): relê a configuração a cada requisição.
+async fn sync_language(st: &AppState) {
+    if let Ok(s) = st.db.call(|c| db::settings(c)).await {
+        i18n::apply(s.language.as_deref());
+    }
+}
+
+/// Os textos do painel no idioma atual (público: a tela de login também usa).
+async fn i18n_texts(State(st): State<St>) -> ApiResult {
+    let preference = st.db.call(|c| db::settings(c)).await?.language;
+    let lang = i18n::current();
+    Ok(Json(json!({
+        "code": lang.code,
+        "iso": lang.iso,
+        "datetime_format": lang.datetime_format,
+        "preference": preference.unwrap_or_else(|| i18n::AUTO.to_string()),
+        "system": i18n::system_language().name,
+        "languages": i18n::LANGUAGES.iter().map(|l| json!({ "code": l.code, "name": l.name })).collect::<Vec<_>>(),
+        "texts": i18n::export(lang, &["cli.", "db.", "autostart."]),
+    })))
 }
 
 fn asset(body: &'static str, content_type: &'static str) -> Response {
@@ -310,6 +351,7 @@ fn host_name(host: &str) -> String {
 
 /// Checagens que valem para todas as rotas: Host (modo sem senha) e CSRF.
 async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
+    sync_language(&st).await;
     let headers = req.headers();
     let host = headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
 
@@ -319,11 +361,7 @@ async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
     if open && !host_allowed(&st, &host) {
         return (
             StatusCode::MISDIRECTED_REQUEST,
-            format!(
-                "Host \"{}\" não permitido no modo sem senha. Acesse pelo IP ou rode o servidor com --allowed-host {}.",
-                host_name(&host),
-                host_name(&host)
-            ),
+            t!("web.err.host_not_allowed", host = host_name(&host)),
         )
             .into_response();
     }
@@ -332,13 +370,13 @@ async fn guard(State(st): State<St>, req: Request, next: Next) -> Response {
     if unsafe_method {
         // Um cabeçalho próprio obriga um preflight CORS, que este servidor nunca aprova.
         if headers.get(CSRF_HEADER).and_then(|v| v.to_str().ok()) != Some("1") {
-            return ApiError::new(StatusCode::FORBIDDEN, "requisição sem o cabeçalho X-SBD-Request").into_response();
+            return ApiError::new(StatusCode::FORBIDDEN, t!("web.err.csrf_header")).into_response();
         }
         if let Some(origin) = headers.get(header::ORIGIN) {
             let origin = origin.to_str().unwrap_or("");
             let origin_host = origin.split_once("://").map(|(_, h)| h).unwrap_or("");
             if origin == "null" || !origin_host.eq_ignore_ascii_case(&host) {
-                return ApiError::new(StatusCode::FORBIDDEN, "origem da requisição não permitida").into_response();
+                return ApiError::new(StatusCode::FORBIDDEN, t!("web.err.origin")).into_response();
             }
         }
     } else if *req.method() == Method::OPTIONS {
@@ -408,15 +446,15 @@ impl FromRequestParts<St> for Authed {
     async fn from_request_parts(parts: &mut Parts, st: &St) -> Result<Self, Self::Rejection> {
         let cfg = auth::load(&st.data_dir).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
         let Some(cfg) = cfg else {
-            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "configure o acesso primeiro"));
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, t!("web.err.setup_first")));
         };
         if cfg.mode == Mode::Open {
             return Ok(Authed { username: None, mode: Mode::Open });
         }
-        let token = session_token(&parts.headers).ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "faça login"))?;
+        let token = session_token(&parts.headers).ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, t!("web.err.login")))?;
         match st.sessions.check(&token, &cfg.generation) {
             Some(username) => Ok(Authed { username, mode: Mode::Password }),
-            None => Err(ApiError::new(StatusCode::UNAUTHORIZED, "sessão expirada; faça login de novo")),
+            None => Err(ApiError::new(StatusCode::UNAUTHORIZED, t!("web.err.session_expired"))),
         }
     }
 }
@@ -472,7 +510,7 @@ fn checked_credentials(
         }
         Mode::Open => {
             if !accept_risk {
-                return Err(ApiError::bad("Confirme que entende o risco de deixar o painel sem senha"));
+                return Err(ApiError::bad(t!("web.err.accept_risk")));
             }
             Ok((None, None))
         }
@@ -503,16 +541,16 @@ async fn auth_setup(State(st): State<St>, req: Request) -> Result<Response, ApiE
 
     let _w = st.auth_write.lock().await;
     if auth::load(&st.data_dir).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?.is_some() {
-        return Err(ApiError::new(StatusCode::CONFLICT, "O acesso já foi configurado. Faça login."));
+        return Err(ApiError::new(StatusCode::CONFLICT, t!("web.err.already_configured")));
     }
     if let Err(secs) = st.limiter.check(ip) {
-        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, format!("Muitas tentativas. Tente de novo em {secs} s.")));
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, t!("web.err.too_many", seconds = secs)));
     }
     let expected = auth::read_setup_code(&st.data_dir)
-        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, "código de configuração não encontrado; reinicie o servidor"))?;
+        .ok_or_else(|| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, t!("web.err.code_missing")))?;
     if !auth::ct_eq(auth::normalize_code(&body.code).as_bytes(), auth::normalize_code(&expected).as_bytes()) {
         st.limiter.fail(ip);
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Código de configuração inválido. Ele aparece no terminal onde o servidor foi iniciado."));
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, t!("web.err.code_invalid")));
     }
     let (username, password) = checked_credentials(body.mode, body.username, body.password, body.accept_risk)?;
     let cfg = build_config(&st, body.mode, username.clone(), password).await?;
@@ -520,7 +558,8 @@ async fn auth_setup(State(st): State<St>, req: Request) -> Result<Response, ApiE
     let _ = std::fs::remove_file(auth::code_path(&st.data_dir));
     st.limiter.success(ip);
     st.sessions.clear();
-    eprintln!("[web] acesso configurado ({}) a partir de {ip}", if cfg.mode == Mode::Open { "sem senha" } else { "com senha" });
+    let mode = if cfg.mode == Mode::Open { t!("web.log.mode_open") } else { t!("web.log.mode_password") };
+    eprintln!("[web] {}", t!("web.log.configured", mode = mode, ip = ip));
 
     let cookie = (cfg.mode == Mode::Password).then(|| session_cookie(&st, &st.sessions.create(&cfg.generation, username)));
     Ok(with_cookie(json!({ "ok": true, "mode": cfg.mode }), cookie))
@@ -539,18 +578,18 @@ async fn auth_login(State(st): State<St>, req: Request) -> Result<Response, ApiE
 
     let cfg = auth::load(&st.data_dir)
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "O acesso ainda não foi configurado"))?;
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, t!("web.err.not_configured")))?;
     if cfg.mode == Mode::Open {
         return Ok(with_cookie(json!({ "ok": true, "mode": Mode::Open }), None));
     }
     if let Err(secs) = st.limiter.check(ip) {
-        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, format!("Muitas tentativas. Tente de novo em {secs} s.")));
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, t!("web.err.too_many", seconds = secs)));
     }
     let ok = verify_user(&st, &cfg, &body.username, &body.password).await?;
     if !ok {
         st.limiter.fail(ip);
-        eprintln!("[web] login recusado para \"{}\" a partir de {ip}", sanitize_log(&body.username));
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Usuário ou senha incorretos"));
+        eprintln!("[web] {}", t!("web.log.login_refused", user = sanitize_log(&body.username), ip = ip));
+        return Err(ApiError::new(StatusCode::UNAUTHORIZED, t!("web.err.wrong_login")));
     }
     st.limiter.success(ip);
     let token = st.sessions.create(&cfg.generation, cfg.username.clone());
@@ -606,17 +645,17 @@ async fn auth_change(State(st): State<St>, req: Request) -> Result<Response, Api
     let _w = st.auth_write.lock().await;
     let current = auth::load(&st.data_dir)
         .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?
-        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, "O acesso ainda não foi configurado"))?;
+        .ok_or_else(|| ApiError::new(StatusCode::CONFLICT, t!("web.err.not_configured")))?;
 
     // Com senha, alterar o acesso exige a senha atual (sessão roubada não basta).
     if current.mode == Mode::Password {
         if let Err(secs) = st.limiter.check(ip) {
-            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, format!("Muitas tentativas. Tente de novo em {secs} s.")));
+            return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, t!("web.err.too_many", seconds = secs)));
         }
         let user = current.username.clone().unwrap_or_default();
         if !verify_user(&st, &current, &user, body.current_password.as_deref().unwrap_or("")).await? {
             st.limiter.fail(ip);
-            return Err(ApiError::new(StatusCode::UNAUTHORIZED, "Senha atual incorreta"));
+            return Err(ApiError::new(StatusCode::UNAUTHORIZED, t!("web.err.wrong_current")));
         }
         st.limiter.success(ip);
     }
@@ -625,11 +664,9 @@ async fn auth_change(State(st): State<St>, req: Request) -> Result<Response, Api
     let cfg = build_config(&st, body.mode, username.clone(), password).await?;
     auth::save(&st.data_dir, &cfg).map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     st.sessions.clear();
-    eprintln!(
-        "[web] acesso alterado para {} por {} ({ip})",
-        if cfg.mode == Mode::Open { "SEM SENHA" } else { "com senha" },
-        me.username.as_deref().map(sanitize_log).unwrap_or_else(|| if me.mode == Mode::Open { "acesso sem senha".into() } else { "?".into() })
-    );
+    let mode = if cfg.mode == Mode::Open { t!("web.log.mode_open").to_uppercase() } else { t!("web.log.mode_password") };
+    let by = me.username.as_deref().map(sanitize_log).unwrap_or_else(|| if me.mode == Mode::Open { t!("web.log.mode_open") } else { "?".into() });
+    eprintln!("[web] {}", t!("web.log.changed", mode = mode, user = by, ip = ip));
     let cookie = match cfg.mode {
         Mode::Password => Some(session_cookie(&st, &st.sessions.create(&cfg.generation, username))),
         Mode::Open => Some(clear_cookie(&st)),
@@ -641,10 +678,10 @@ async fn auth_change(State(st): State<St>, req: Request) -> Result<Response, Api
 async fn json_body<T: serde::de::DeserializeOwned>(headers: &HeaderMap, body: Body) -> Result<T, ApiError> {
     let ct = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     if !ct.starts_with("application/json") {
-        return Err(ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "use Content-Type: application/json"));
+        return Err(ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, t!("web.err.content_type")));
     }
-    let bytes = axum::body::to_bytes(body, BODY_LIMIT).await.map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "corpo grande demais"))?;
-    serde_json::from_slice(&bytes).map_err(|e| ApiError::bad(format!("JSON inválido: {e}")))
+    let bytes = axum::body::to_bytes(body, BODY_LIMIT).await.map_err(|_| ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, t!("web.err.too_large")))?;
+    serde_json::from_slice(&bytes).map_err(|e| ApiError::bad(t!("web.err.bad_json", error = e)))
 }
 
 // ───────────────────────── dados ─────────────────────────
@@ -676,7 +713,11 @@ async fn snapshot(State(st): State<St>, me: Authed) -> ApiResult {
     let git = st.git_version.read().map(|g| g.clone()).unwrap_or(None);
     Ok(Json(json!({
         "repos": repos.iter().map(repo_json).collect::<Vec<_>>(),
-        "activity": activity,
+        "activity": crate::events_json(&activity),
+        "language": {
+            "code": i18n::current().code,
+            "preference": settings.language.clone().unwrap_or_else(|| i18n::AUTO.to_string()),
+        },
         "settings": {
             "repos_dir": repos_dir,
             "default_repos_dir": st.default_repos_dir,
@@ -702,7 +743,7 @@ struct ActivityQuery {
 async fn activity(State(st): State<St>, _me: Authed, Query(q): Query<ActivityQuery>) -> ApiResult {
     let limit = q.limit.unwrap_or(50).clamp(1, 500);
     let events = st.db.call(move |c| db::query_activity(c, q.repo.as_deref(), None, limit)).await?;
-    Ok(Json(json!(events)))
+    Ok(Json(crate::events_json(&events)))
 }
 
 #[derive(Deserialize)]
@@ -713,11 +754,11 @@ struct InspectBody {
 async fn inspect(State(st): State<St>, _me: Authed, Json(b): Json<InspectBody>) -> ApiResult {
     let url = b.url.trim().to_string();
     if url.is_empty() {
-        return Err(ApiError::bad("Informe a URL"));
+        return Err(ApiError::bad(t!("error.url_required")));
     }
     service::validate_url(&url)?;
     if !git::is_available() {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Git não encontrado no servidor"));
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, t!("web.err.no_git")));
     }
     let info = remote::inspect(&url).await;
     let registered = service::list_repos(&st.db).await?.into_iter().find(|r| r.url == url).map(|r| r.name);
@@ -744,7 +785,7 @@ struct CreateBody {
 
 fn check_interval(i: Option<u64>) -> Result<(), ApiError> {
     match i {
-        Some(n) if n == 0 || n > service::MAX_INTERVAL_MINUTES => Err(ApiError::bad("O intervalo vai de 1 minuto a 7 dias")),
+        Some(n) if n == 0 || n > service::MAX_INTERVAL_MINUTES => Err(ApiError::bad(t!("cli.err.interval_range"))),
         _ => Ok(()),
     }
 }
@@ -772,7 +813,7 @@ async fn update_repo(State(st): State<St>, _me: Authed, Path(id): Path<String>, 
 }
 
 fn not_found_or_bad(e: String) -> ApiError {
-    if e.contains("não encontrado") {
+    if e == t!("error.repo_not_found") {
         ApiError::new(StatusCode::NOT_FOUND, e)
     } else {
         ApiError::bad(e)
@@ -793,10 +834,10 @@ async fn delete_repo(State(st): State<St>, _me: Authed, Path(id): Path<String>, 
 async fn sync_repo(State(st): State<St>, _me: Authed, Path(id): Path<String>) -> ApiResult {
     let lookup = id.clone();
     if st.db.call(move |c| db::get_repo(c, &lookup)).await?.is_none() {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "Repositório não encontrado"));
+        return Err(ApiError::new(StatusCode::NOT_FOUND, t!("error.repo_not_found")));
     }
     if !git::is_available() {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Git não encontrado no servidor"));
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, t!("web.err.no_git")));
     }
     tokio::spawn(run_sync(st.clone(), id));
     Ok(Json(json!({ "ok": true })))
@@ -804,7 +845,7 @@ async fn sync_repo(State(st): State<St>, _me: Authed, Path(id): Path<String>) ->
 
 async fn sync_all(State(st): State<St>, _me: Authed) -> ApiResult {
     if !git::is_available() {
-        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "Git não encontrado no servidor"));
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, t!("web.err.no_git")));
     }
     let ids: Vec<String> = service::list_repos(&st.db).await?.into_iter().filter(|r| !r.paused).map(|r| r.id).collect();
     let n = ids.len();
@@ -817,11 +858,16 @@ async fn sync_all(State(st): State<St>, _me: Authed) -> ApiResult {
 #[derive(Deserialize)]
 struct SettingsBody {
     repos_dir: Option<String>,
+    /// `en`, `ptbr`… ou `auto` (o idioma do sistema).
+    language: Option<String>,
 }
 
 async fn put_settings(State(st): State<St>, _me: Authed, Json(b): Json<SettingsBody>) -> ApiResult {
     if let Some(dir) = b.repos_dir {
         service::set_repos_dir(&st.db, &dir).await?;
+    }
+    if let Some(lang) = b.language {
+        service::set_language(&st.db, Some(&lang)).await?;
     }
     Ok(Json(json!({ "ok": true })))
 }

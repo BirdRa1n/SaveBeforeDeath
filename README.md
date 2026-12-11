@@ -233,8 +233,9 @@ renamed to `.json.bak`. A file that cannot be read is left as it is.
 
 ### Languages
 
-Texts live in JSON catalogs, one per language, in `crates/sbd-core/locales/` (`ptbr.json`, `en.json`), used by both
-the app and the CLI. In the code, `t!("settings.title")` looks the key up in the current language; `{name}` is a placeholder
+Texts live in JSON catalogs, one per language, in `crates/sbd-core/locales/` (`ptbr.json`, `en.json`), used by
+the app, the CLI and the web panel (the server hands the panel the current language's catalog at `/api/i18n`, and
+`app.js` formats it with the same rules in `t()`). In the code, `t!("settings.title")` looks the key up in the current language; `{name}` is a placeholder
 (`t!("confirm.body", name = r.name)`) and an object `{"one": …, "other": …}` is a plural picked by the `count` argument.
 `ptbr` is the reference catalog: a key missing in another language falls back to it.
 The chosen language is stored in the database (the `language` setting): changing it in the app or with `sbdeath lang` applies to both.
@@ -245,10 +246,11 @@ CLI command and option names are not translated, only the messages and the help.
 1. Copy `crates/sbd-core/locales/ptbr.json` to `<code>.json` (e.g. `es.json`) and translate the values, keeping the
    keys and the placeholders.
 2. Add an entry to `LANGUAGES` (`crates/sbd-core/src/i18n.rs`): code, ISO language (to match the system
-   language), name in the language itself, plural rule and date format.
-3. Run `cargo test`: the tests report keys that are missing, extra or with placeholders different from `ptbr`.
+   language; the web panel also uses it for `Intl.PluralRules`), name in the language itself, plural rule and date format.
+3. Run `cargo test`: the tests report keys that are missing, extra or with placeholders different from `ptbr`, and
+   keys used in the Rust code or in the web panel (`t('…')` in `app.js`) that do not exist.
 
-The selector in Settings and `sbdeath lang` start offering the new language on their own.
+The selector in Settings (app and web panel) and `sbdeath lang` start offering the new language on their own.
 
 ### Environment variables (optional, useful for tests)
 

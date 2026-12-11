@@ -488,6 +488,27 @@
       "hint": "Para trocar: sbdeath lang <idioma>",
       "changed": "Idioma: {language}"
     },
+    "web": {
+      "about": "Painel de gerenciamento pelo navegador (para servidores); também sincroniza no intervalo",
+      "arg": {
+        "host": "Endereço onde escutar; use 0.0.0.0 para aceitar conexões da rede",
+        "port": "Porta",
+        "no_scheduler": "Não sincroniza automaticamente (só o painel)",
+        "allowed_hosts": "Nome de host aceito no modo sem senha, além de IPs e localhost (pode repetir)",
+        "trust_proxy": "Usa o IP do cabeçalho X-Forwarded-For (só atrás de um proxy reverso)",
+        "secure_cookie": "Marca o cookie de sessão como Secure (quando servido por HTTPS)"
+      },
+      "reset": {
+        "about": "Apaga usuário e senha do painel web; o próximo acesso pede para configurar de novo",
+        "arg": {
+          "yes": "Não pede confirmação"
+        },
+        "need_yes": "confirme com --yes para apagar as credenciais sem perguntar",
+        "ask": "Apagar usuário e senha do painel web? Quem acessar primeiro com o novo código poderá defini-los. [s/N]",
+        "done": "Credenciais do painel web apagadas.",
+        "next": "Abra o painel para definir o novo acesso (sessões abertas deixam de valer)."
+      }
+    },
     "done": {
       "updated": "Atualizado",
       "paused": "Pausado",
@@ -514,6 +535,161 @@
       "path_read": "não foi possível ler o PATH: {error}",
       "path_write": "não foi possível gravar o PATH: {error}",
       "windows_only": "só é usado pelo instalador do Windows"
+    }
+  },
+  "web": {
+    "loading": "Carregando…",
+    "noscript": "O painel do SaveBeforeDeath precisa de JavaScript.",
+    "retry": "Tentar de novo",
+    "search": "Buscar",
+    "close": "Fechar",
+    "logout": "Sair",
+    "set_password": "Definir senha",
+    "check_git": "Verificar git",
+    "copy_failed": "Não foi possível copiar",
+    "scheduler_off": "Agendador desligado",
+    "git_found": "Git encontrado: {version}",
+    "git_still_missing": "Git ainda não encontrado",
+    "git_missing_desc": "Instale o git (ex.: sudo apt install git). As sincronizações ficam paradas até lá.",
+    "sync_repo_now": "Sincronizar {name} agora",
+    "details_of": "Detalhes de {name}",
+    "removed": "Removido: {name}",
+    "removed_files": "Removido e pasta apagada: {name}",
+    "removed_kept": "Removido: {name} (a pasta não foi apagada: não existe ou não é um repositório git)",
+    "open_banner": {
+      "title": "Acesso sem senha",
+      "desc": "Qualquer pessoa que alcance este endereço pode gerenciar e apagar os repositórios."
+    },
+    "setup": {
+      "title": "Configurar acesso",
+      "subtitle": "Primeiro acesso a este servidor. Defina quem pode gerenciar os repositórios por aqui.",
+      "code": "Código de configuração",
+      "code_hint": "Aparece no terminal onde o servidor foi iniciado (sbdeath web) e no arquivo web-setup-code da pasta de dados.",
+      "protect": "Como proteger o painel",
+      "submit": "Salvar e entrar",
+      "err_code": "Informe o código de configuração.",
+      "done": "Acesso configurado",
+      "done_open": "Painel configurado sem senha"
+    },
+    "login": {
+      "submit": "Entrar",
+      "subtitle": "Painel de gerenciamento do SaveBeforeDeath neste servidor.",
+      "busy": "Entrando…",
+      "err_empty": "Informe usuário e senha."
+    },
+    "access": {
+      "password": "Usuário e senha",
+      "password_desc": "Recomendado. Só quem souber a senha acessa o painel.",
+      "open": "Sem senha",
+      "open_desc": "Qualquer pessoa que acessar o endereço controla o painel.",
+      "warn_title": "Painel sem senha não é seguro",
+      "warn_1": "Qualquer pessoa que alcance este endereço pode cadastrar, alterar e remover repositórios — inclusive apagar as cópias locais do disco.",
+      "warn_2": "Também pode fazer o servidor clonar qualquer URL e escolher em que pasta gravar.",
+      "warn_3": "Use só numa rede isolada e confiável, ou com o servidor escutando em 127.0.0.1 (acesso por túnel SSH).",
+      "accept": "Entendo os riscos e quero deixar o painel sem senha.",
+      "protect_title": "Proteger o painel",
+      "change_title": "Alterar acesso",
+      "sessions_end": "As outras sessões abertas serão encerradas.",
+      "now_open": "Painel agora está SEM senha",
+      "updated": "Acesso atualizado"
+    },
+    "form": {
+      "user": "Usuário",
+      "password": "Senha",
+      "password_min": "Senha (mín. {min} caracteres)",
+      "password_confirm": "Confirmar senha",
+      "password_current": "Senha atual",
+      "err_accept": "Marque a confirmação de que entende os riscos.",
+      "err_user": "Informe o usuário.",
+      "err_user_spaces": "O usuário não pode ter espaços.",
+      "err_password_short": "A senha precisa ter pelo menos {min} caracteres.",
+      "err_mismatch": "As senhas não conferem.",
+      "err_current": "Informe a senha atual.",
+      "parent_folder": "Pasta local (pasta-mãe, opcional)",
+      "branches_shown": "Mostrando {shown} de {total} branches.",
+      "unreachable": "Não respondeu: {error}. Dá para cadastrar mesmo assim."
+    },
+    "confirm": {
+      "body": "\"{name}\" deixará de ser sincronizado. Por padrão a pasta local é mantida.",
+      "delete_files": "Também apagar a pasta local"
+    },
+    "settings": {
+      "subtitle": "Este painel controla o SaveBeforeDeath instalado neste servidor. Nada sai daqui além do próprio git fetch.",
+      "language_desc": "A mesma configuração do app desktop e do CLI sbdeath. No automático, segue o idioma do sistema do servidor.",
+      "access": "Acesso ao painel",
+      "change_access": "Alterar acesso…",
+      "open_warning": "Sem senha: qualquer pessoa que alcance este endereço controla o painel.",
+      "open_hint": "Recomendado: defina um usuário e uma senha.",
+      "protected": "Protegido por usuário e senha. Conectado como {user}.",
+      "sessions": "Sessões expiram após 12 h sem uso. Esqueceu a senha? No servidor, rode: sbdeath web reset",
+      "scheduler": "Sincronização automática",
+      "scheduler_on": "Ligada: enquanto o sbdeath web estiver rodando, a cada 10 s ele verifica quais repositórios venceram o intervalo e executa git fetch.",
+      "scheduler_off": "Desligada (--no-scheduler): os repositórios só sincronizam pelo botão \"Sincronizar\", pelo app desktop ou por sbdeath sync.",
+      "how_desc": "Se o fetch falhar, o repositório é marcado como offline e a cópia local é preservada. Se funcionar, aplica os commits com git merge --ff-only (nunca sobrescreve mudanças locais)."
+    },
+    "banner": {
+      "title": "SaveBeforeDeath — painel web {version}",
+      "address": "Endereço",
+      "listening": "Escutando em",
+      "local_only": "só esta máquina",
+      "network": "acessível pela rede",
+      "scheduler": "Agendador",
+      "scheduler_on": "ligado — sincroniza cada repositório no seu intervalo",
+      "scheduler_off": "desligado (--no-scheduler)",
+      "git_missing": "NÃO ENCONTRADO — as sincronizações ficam paradas até instalar o git",
+      "server_ip": "IP-DO-SERVIDOR",
+      "first_access": "Primeiro acesso: abra o endereço e defina usuário e senha.",
+      "setup_code": "Código de configuração: {code}",
+      "code_file": "(também em {path})",
+      "open_warning": "ATENÇÃO: acesso SEM SENHA. Qualquer pessoa que alcance esta porta pode cadastrar, remover e apagar repositórios.",
+      "open_network": "O servidor está acessível pela rede. Defina uma senha em Configurações ou rode com --host 127.0.0.1.",
+      "https_tip": "Dica: na rede, use um proxy reverso com HTTPS (nginx, Caddy) e --secure-cookie, para a senha não trafegar em texto puro.",
+      "stop_hint": "Ctrl+C para encerrar.",
+      "stopped": "Servidor encerrado."
+    },
+    "log": {
+      "configured": "acesso configurado ({mode}) a partir de {ip}",
+      "changed": "acesso alterado para {mode} por {user} ({ip})",
+      "login_refused": "login recusado para \"{user}\" a partir de {ip}",
+      "mode_open": "sem senha",
+      "mode_password": "com senha"
+    },
+    "err": {
+      "offline": "Sem conexão com o servidor",
+      "status": "Erro {status}",
+      "no_git": "Git não encontrado no servidor",
+      "bad_address": "endereço inválido {address}: {error}",
+      "listen": "não foi possível escutar em {address}: {error}",
+      "server": "erro no servidor: {error}",
+      "no_route": "rota não encontrada",
+      "not_found": "Não encontrado",
+      "host_not_allowed": "Host \"{host}\" não permitido no modo sem senha. Acesse pelo IP ou rode o servidor com --allowed-host {host}.",
+      "csrf_header": "requisição sem o cabeçalho X-SBD-Request",
+      "origin": "origem da requisição não permitida",
+      "setup_first": "configure o acesso primeiro",
+      "login": "faça login",
+      "session_expired": "sessão expirada; faça login de novo",
+      "accept_risk": "Confirme que entende o risco de deixar o painel sem senha",
+      "already_configured": "O acesso já foi configurado. Faça login.",
+      "not_configured": "O acesso ainda não foi configurado",
+      "too_many": "Muitas tentativas. Tente de novo em {seconds} s.",
+      "code_missing": "código de configuração não encontrado; reinicie o servidor",
+      "code_invalid": "Código de configuração inválido. Ele aparece no terminal onde o servidor foi iniciado.",
+      "wrong_login": "Usuário ou senha incorretos",
+      "wrong_current": "Senha atual incorreta",
+      "content_type": "use Content-Type: application/json",
+      "too_large": "corpo grande demais",
+      "bad_json": "JSON inválido: {error}",
+      "random": "gerador aleatório indisponível: {error}",
+      "hash": "não foi possível gerar o hash da senha: {error}",
+      "user_too_long": "O usuário pode ter até {max} caracteres",
+      "password_too_long": "A senha pode ter até {max} bytes",
+      "auth_corrupt": "{path} está corrompido ({error}); rode `sbdeath web reset`",
+      "auth_incomplete": "{path} está incompleto; rode `sbdeath web reset`",
+      "read": "não foi possível ler {path}: {error}",
+      "write": "não foi possível gravar {path}: {error}",
+      "delete": "não foi possível apagar {path}: {error}",
+      "bad_folder": "pasta inválida"
     }
   }
 }

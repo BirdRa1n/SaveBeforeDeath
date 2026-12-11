@@ -282,6 +282,30 @@ fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
     out
 }
 
+/// O catálogo de um idioma como JSON plano (`"chave": "texto"` ou
+/// `"chave": {"one": …, "other": …}`), já completado com o de referência,
+/// para quem formata no próprio lado (o painel web, no navegador).
+/// As chaves que começam com algum prefixo de `skip` ficam de fora.
+pub fn export(lang: &Language, skip: &[&str]) -> Value {
+    let all = catalogs();
+    let own = &all[index_of(lang.code).unwrap_or(0)];
+    let reference = &all[reference_index()];
+    let mut out = serde_json::Map::new();
+    for (key, reference_entry) in reference {
+        if skip.iter().any(|p| key.starts_with(p)) {
+            continue;
+        }
+        let value = match own.get(key).unwrap_or(reference_entry) {
+            Entry::Text(s) => Value::String(s.clone()),
+            Entry::Plural(forms) => {
+                Value::Object(forms.iter().map(|(k, v)| (k.clone(), Value::String(v.clone()))).collect())
+            }
+        };
+        out.insert(key.clone(), value);
+    }
+    Value::Object(out)
+}
+
 /// Data e hora local no formato do idioma atual.
 pub fn datetime(d: chrono::DateTime<chrono::Utc>) -> String {
     d.with_timezone(&chrono::Local).format(current().datetime_format).to_string()
@@ -352,33 +376,59 @@ mod tests {
     /// Toda chave literal usada com `t!("…")` no código existe no catálogo de referência.
     #[test]
     fn keys_used_in_code_exist() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let dirs = ["src", "crates/sbd-core/src", "crates/sbdeath/src"];
-        let reference = &catalogs()[reference_index()];
-        let mut checked = 0;
-        for dir in dirs {
-            for file in std::fs::read_dir(root.join(dir)).unwrap().flatten() {
-                let text = std::fs::read_to_string(file.path()).unwrap_or_default();
-                let mut pieces = text.split("t!(\"");
-                let mut before = pieces.next().unwrap_or_default();
-                for chunk in pieces {
-                    // `format!("…` também termina em `t!("`: só vale `t!` solto.
-                    let standalone = !before.ends_with(|c: char| c.is_alphanumeric() || c == '_');
-                    before = chunk;
-                    if !standalone {
-                        continue;
-                    }
-                    let key = chunk.split('"').next().unwrap();
-                    // Exemplos genéricos da documentação ("chave", "…").
-                    if key == "chave" || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
-                        continue;
-                    }
-                    assert!(reference.contains_key(key), "{}: chave inexistente {key}", file.path().display());
-                    checked += 1;
+        /// Arquivos `.rs` e `.js` da pasta e das subpastas.
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    sources(&p, out);
+                } else if p.extension().is_some_and(|e| e == "rs" || e == "js") {
+                    out.push(p);
                 }
             }
         }
-        assert!(checked > 50, "só {checked} chaves encontradas: o padrão de busca mudou?");
+        /// Chaves literais depois de `opener` (`t!("` no Rust, `t('` no painel web).
+        fn keys<'a>(text: &'a str, opener: &str, quote: char) -> Vec<&'a str> {
+            let mut out = Vec::new();
+            let mut pieces = text.split(opener);
+            let mut before = pieces.next().unwrap_or_default();
+            for chunk in pieces {
+                // `format!("…` também termina em `t!("`, e `set('…` em `t('`: só vale o `t` solto.
+                let standalone = !before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.' || c == '$');
+                before = chunk;
+                let key = chunk.split(quote).next().unwrap();
+                // Exemplos genéricos da documentação ("chave", "…").
+                if standalone && key != "chave" && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                    out.push(key);
+                }
+            }
+            out
+        }
+
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = Vec::new();
+        for dir in ["src", "crates/sbd-core/src", "crates/sbdeath/src"] {
+            sources(&root.join(dir), &mut files);
+        }
+        let reference = &catalogs()[reference_index()];
+        let (mut rust, mut js) = (0, 0);
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            let found = if file.extension().is_some_and(|e| e == "js") {
+                let k = keys(&text, "t('", '\'');
+                js += k.len();
+                k
+            } else {
+                let k = keys(&text, "t!(\"", '"');
+                rust += k.len();
+                k
+            };
+            for key in found {
+                assert!(reference.contains_key(key), "{}: chave inexistente {key}", file.display());
+            }
+        }
+        assert!(rust > 50, "só {rust} chaves no Rust: o padrão de busca mudou?");
+        assert!(js > 50, "só {js} chaves no painel web: o padrão de busca mudou?");
     }
 
     #[test]

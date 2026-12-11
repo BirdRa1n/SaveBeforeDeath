@@ -1055,14 +1055,14 @@ fn finish_syncs(ctx: &Ctx, results: Vec<SyncResult>) -> CliResult {
 fn web_reset(ctx: &Ctx, yes: bool) -> CliResult {
     if !yes {
         if !std::io::stdin().is_terminal() {
-            return Err(Fail::usage("confirme com --yes para apagar as credenciais sem perguntar"));
+            return Err(Fail::usage(t!("cli.web.reset.need_yes")));
         }
-        print!("Apagar usuário e senha do painel web? Quem acessar primeiro com o novo código poderá defini-los. [s/N] ");
+        print!("{} ", t!("cli.web.reset.ask"));
         let _ = std::io::stdout().flush();
         let mut answer = String::new();
         std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
         if !matches!(answer.trim().to_lowercase().as_str(), "s" | "sim" | "y" | "yes") {
-            println!("Cancelado.");
+            println!("{}", t!("cli.remove.cancelled"));
             return Ok(());
         }
     }
@@ -1070,9 +1070,9 @@ fn web_reset(ctx: &Ctx, yes: bool) -> CliResult {
     if ctx.json {
         print_json(&json!({ "reset": true, "setup_code": code }));
     } else {
-        println!("✓ Credenciais do painel web apagadas.");
-        println!("  Código de configuração: {code}");
-        println!("  Abra o painel para definir o novo acesso (sessões abertas deixam de valer).");
+        println!("✓ {}", t!("cli.web.reset.done"));
+        println!("  {}", t!("web.banner.setup_code", code = code));
+        println!("  {}", t!("cli.web.reset.next"));
     }
     Ok(())
 }
@@ -1191,7 +1191,7 @@ async fn set_language(ctx: &Ctx, value: &str) -> CliResult {
 }
 
 /// Eventos em JSON, com `text` (no idioma atual) além dos campos gravados.
-fn events_json(events: &[sbd_core::store::Event]) -> Value {
+pub(crate) fn events_json(events: &[sbd_core::store::Event]) -> Value {
     Value::Array(
         events
             .iter()
