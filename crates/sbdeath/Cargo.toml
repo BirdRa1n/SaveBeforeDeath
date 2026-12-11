@@ -8,7 +8,7 @@ license = "MIT"
 
 [dependencies]
 sbd-core = { path = "../sbd-core" }
-clap = { version = "4", features = ["derive", "env"] }
+clap = { version = "4", features = ["derive", "env", "string"] }
 tokio = { version = "1", features = ["rt", "macros", "net", "signal", "sync", "time"] }
 # Painel web (`sbdeath web`): servidor HTTP, hash de senha e tokens aleatórios.
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
