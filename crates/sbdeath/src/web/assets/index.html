@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="{{lang}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,7 +10,7 @@
 <script src="/assets/app.js" defer></script>
 </head>
 <body>
-<div id="app"><div class="boot">Carregando…</div></div>
-<noscript><p class="boot">O painel do SaveBeforeDeath precisa de JavaScript.</p></noscript>
+<div id="app"><div class="boot">{{loading}}</div></div>
+<noscript><p class="boot">{{noscript}}</p></noscript>
 </body>
 </html>

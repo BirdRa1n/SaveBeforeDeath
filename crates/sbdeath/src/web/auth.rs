@@ -110,12 +110,12 @@ pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 
 pub fn hash_password(password: &str) -> Result<String, String> {
     let mut bytes = [0u8; 16];
-    getrandom::getrandom(&mut bytes).map_err(|e| format!("gerador aleatório indisponível: {e}"))?;
+    getrandom::getrandom(&mut bytes).map_err(|e| sbd_core::t!("web.err.random", error = e))?;
     let salt = SaltString::encode_b64(&bytes).map_err(|e| e.to_string())?;
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
         .map(|h| h.to_string())
-        .map_err(|e| format!("não foi possível gerar o hash da senha: {e}"))
+        .map_err(|e| sbd_core::t!("web.err.hash", error = e))
 }
 
 pub fn verify_password(password: &str, hash: &str) -> bool {
@@ -128,13 +128,13 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 pub fn validate_username(u: &str) -> Result<String, String> {
     let u = u.trim();
     if u.is_empty() {
-        return Err("Informe o usuário".into());
+        return Err(sbd_core::t!("web.form.err_user"));
     }
     if u.chars().count() > MAX_USERNAME {
-        return Err(format!("O usuário pode ter até {MAX_USERNAME} caracteres"));
+        return Err(sbd_core::t!("web.err.user_too_long", max = MAX_USERNAME));
     }
     if u.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err("O usuário não pode ter espaços".into());
+        return Err(sbd_core::t!("web.form.err_user_spaces"));
     }
     Ok(u.to_string())
 }
@@ -142,10 +142,10 @@ pub fn validate_username(u: &str) -> Result<String, String> {
 pub fn validate_password(p: &str) -> Result<(), String> {
     let n = p.chars().count();
     if n < MIN_PASSWORD {
-        return Err(format!("A senha precisa ter pelo menos {MIN_PASSWORD} caracteres"));
+        return Err(sbd_core::t!("web.form.err_password_short", min = MIN_PASSWORD));
     }
     if p.len() > MAX_PASSWORD {
-        return Err(format!("A senha pode ter até {MAX_PASSWORD} bytes"));
+        return Err(sbd_core::t!("web.err.password_too_long", max = MAX_PASSWORD));
     }
     Ok(())
 }
@@ -166,21 +166,21 @@ pub fn load(data_dir: &Path) -> Result<Option<AuthConfig>, String> {
     match std::fs::read_to_string(&path) {
         Ok(s) => {
             let cfg: AuthConfig =
-                serde_json::from_str(&s).map_err(|e| format!("{} está corrompido ({e}); rode `sbdeath web reset`", path.display()))?;
+                serde_json::from_str(&s).map_err(|e| sbd_core::t!("web.err.auth_corrupt", path = path.display(), error = e))?;
             if cfg.mode == Mode::Password && (cfg.username.is_none() || cfg.password_hash.is_none()) {
-                return Err(format!("{} está incompleto; rode `sbdeath web reset`", path.display()));
+                return Err(sbd_core::t!("web.err.auth_incomplete", path = path.display()));
             }
             Ok(Some(cfg))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("não foi possível ler {}: {e}", path.display())),
+        Err(e) => Err(sbd_core::t!("web.err.read", path = path.display(), error = e)),
     }
 }
 
 /// Grava só para o dono (0600) e de forma atômica (arquivo temporário + rename).
 pub fn write_private(path: &Path, contents: &str) -> Result<(), String> {
-    let dir = path.parent().ok_or("pasta inválida")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("não foi possível criar {}: {e}", dir.display()))?;
+    let dir = path.parent().ok_or_else(|| sbd_core::t!("web.err.bad_folder"))?;
+    std::fs::create_dir_all(dir).map_err(|e| sbd_core::t!("db.create_dir", path = dir.display(), error = e))?;
     let tmp = dir.join(format!(".{}.{}.tmp", path.file_name().and_then(|f| f.to_str()).unwrap_or("arquivo"), random_hex(6)));
     let write = || -> std::io::Result<()> {
         use std::io::Write;
@@ -198,7 +198,7 @@ pub fn write_private(path: &Path, contents: &str) -> Result<(), String> {
     };
     write().map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
-        format!("não foi possível gravar {}: {e}", path.display())
+        sbd_core::t!("web.err.write", path = path.display(), error = e)
     })
 }
 
@@ -244,7 +244,7 @@ pub fn reset(data_dir: &Path) -> Result<String, String> {
         match std::fs::remove_file(&p) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("não foi possível apagar {}: {e}", p.display())),
+            Err(e) => return Err(sbd_core::t!("web.err.delete", path = p.display(), error = e)),
         }
     }
     ensure_setup_code(data_dir)

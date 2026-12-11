@@ -31,7 +31,40 @@ const store = {
 S.list = store.get('list', false) === true;
 
 const GREEN = 'green', AMBER = 'amber', RED = 'red', BLUE = 'blue', GRAY = 'gray';
-const INTERVALS = [[5, '5 min'], [15, '15 min'], [30, '30 min'], [60, '1 h'], [360, '6 h'], [1440, '24 h']];
+const INTERVALS = [5, 15, 30, 60, 360, 1440];
+
+// ───────────────────────── idioma ─────────────────────────
+// Os textos vêm do servidor (/api/i18n), do mesmo catálogo do app e do CLI
+// (crates/sbd-core/locales). Mesmas regras do `t!` do Rust: `{nome}` é
+// preenchido pelos argumentos, `{{`/`}}` são chaves literais e um objeto
+// {one, other…} é um plural escolhido por `count`.
+
+const I = { code: '', iso: 'en', texts: {}, plural: new Intl.PluralRules('en'), datetime: '%Y-%m-%d %H:%M', preference: 'auto', system: '', languages: [] };
+
+async function loadTexts() {
+  const d = await api('GET', '/i18n');
+  Object.assign(I, {
+    code: d.code, iso: d.iso, texts: d.texts, datetime: d.datetime_format,
+    preference: d.preference, system: d.system, languages: d.languages,
+    plural: new Intl.PluralRules(d.iso),
+  });
+  document.documentElement.lang = d.iso;
+}
+
+/** Traduz `key`; `fallback` só vale antes de os textos carregarem. */
+function t(key, args, fallback) {
+  let v = I.texts[key];
+  if (v === undefined) return fallback !== undefined ? fallback : key;
+  if (typeof v === 'object') {
+    const n = args && args.count !== undefined ? Number(args.count) : 0;
+    v = v[I.plural.select(n)] !== undefined ? v[I.plural.select(n)] : v.other;
+  }
+  return v.replace(/\{\{|\}\}|\{(\w+)\}/g, (m, name) => {
+    if (m === '{{') return '{';
+    if (m === '}}') return '}';
+    return args && Object.prototype.hasOwnProperty.call(args, name) ? String(args[name]) : m;
+  });
+}
 
 // ───────────────────────── DOM ─────────────────────────
 
@@ -114,12 +147,12 @@ async function api(method, path, body) {
   try {
     res = await fetch('/api' + path, opts);
   } catch {
-    throw new ApiError(0, 'Sem conexão com o servidor');
+    throw new ApiError(0, t('web.err.offline', null, 'No connection to the server'));
   }
   let data = null;
   try { data = await res.json(); } catch { /* sem corpo */ }
   if (!res.ok) {
-    const msg = (data && data.error) || `Erro ${res.status}`;
+    const msg = (data && data.error) || t('web.err.status', { status: res.status }, `Error ${res.status}`);
     if (res.status === 401 && !path.startsWith('/auth/')) {
       stopPolling();
       boot();
@@ -134,40 +167,45 @@ async function api(method, path, body) {
 const now = () => new Date(Date.now() + S.skew);
 const parseDate = (s) => (s ? new Date(s) : null);
 
+/** Data e hora no formato do idioma (o mesmo `strftime` do app: %d %m %Y %H %M). */
 function fmtDate(d) {
   if (!d) return '—';
   const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getDate())}/${p(d.getMonth() + 1)}/${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const parts = { d: p(d.getDate()), m: p(d.getMonth() + 1), Y: String(d.getFullYear()), H: p(d.getHours()), M: p(d.getMinutes()) };
+  return I.datetime.replace(/%([dmYHM])/g, (_, k) => parts[k]);
 }
 
 function timeAgo(d) {
-  if (!d) return 'nunca';
+  if (!d) return t('time.never');
   const s = Math.round((now() - d) / 1000);
   const a = Math.abs(s);
   let txt;
-  if (a <= 44) return 'agora mesmo';
-  if (a < 3600) txt = `${Math.max(1, Math.floor(a / 60))} min`;
-  else if (a < 86400) txt = `${Math.floor(a / 3600)} h`;
-  else if (a < 2592000) txt = `${Math.floor(a / 86400)} d`;
+  if (a <= 44) return t('time.just_now');
+  if (a < 3600) txt = t('time.minutes', { count: Math.max(1, Math.floor(a / 60)) });
+  else if (a < 86400) txt = t('time.hours', { count: Math.floor(a / 3600) });
+  else if (a < 2592000) txt = t('time.days_short', { count: Math.floor(a / 86400) });
   else return fmtDate(d);
-  return s < 0 ? `em ${txt}` : `há ${txt}`;
+  return s < 0 ? t('time.in', { time: txt }) : t('time.ago', { time: txt });
 }
 
 function fmtInterval(m) {
-  if (m % 1440 === 0) return `A cada ${m / 1440} ${m === 1440 ? 'dia' : 'dias'}`;
-  if (m % 60 === 0) return `A cada ${m / 60} h`;
-  return `A cada ${m} min`;
+  if (m % 1440 === 0) return t('interval.days', { count: m / 1440 });
+  if (m % 60 === 0) return t('interval.hours', { count: m / 60 });
+  return t('interval.minutes', { count: m });
 }
 
+/** Rótulo curto de um intervalo nos botões do formulário: "15 min", "6 h". */
+const intervalChoice = (m) => (m % 60 === 0 ? t('time.hours', { count: m / 60 }) : t('time.minutes', { count: m }));
+
 const HEALTH = {
-  syncing: ['Sincronizando', BLUE],
-  offline: ['Offline', AMBER],
-  error: ['Erro', RED],
-  paused: ['Pausado', GRAY],
-  online: ['Online', GREEN],
-  pending: ['Pendente', GRAY],
+  syncing: ['health.syncing', BLUE],
+  offline: ['health.offline', AMBER],
+  error: ['health.error', RED],
+  paused: ['health.paused', GRAY],
+  online: ['health.online', GREEN],
+  pending: ['health.pending', GRAY],
 };
-const healthLabel = (r) => (HEALTH[r.health] || HEALTH.pending)[0];
+const healthLabel = (r) => t((HEALTH[r.health] || HEALTH.pending)[0]);
 const healthColor = (r) => (HEALTH[r.health] || HEALTH.pending)[1];
 
 const EVENT_COLOR = { clone: GREEN, pull: GREEN, offline: AMBER, error: RED, added: BLUE, removed: GRAY };
@@ -240,9 +278,10 @@ async function boot() {
   S.drawer = null;
   const root = $('#app');
   try {
+    await loadTexts();
     S.auth = await api('GET', '/auth/status');
   } catch (e) {
-    clear(root).appendChild(h('div', { class: 'boot' }, e.message, ' — ', button('Tentar de novo', '', boot)));
+    clear(root).appendChild(h('div', { class: 'boot' }, e.message, ' — ', button(t('web.retry', null, 'Retry'), '', boot)));
     return;
   }
   if (!S.auth.configured) renderSetup();
@@ -263,25 +302,25 @@ function accessFields(opts) {
   const optPass = h('button', { type: 'button', class: 'mode-option', onclick: () => setMode('password') },
     h('span', { class: 'radio' }),
     h('span', { class: 'col', style: { gap: '2px' } },
-      label('Usuário e senha', 'medium'), small('Recomendado. Só quem souber a senha acessa o painel.')));
+      label(t('web.access.password'), 'medium'), small(t('web.access.password_desc'))));
   const optOpen = h('button', { type: 'button', class: 'mode-option', onclick: () => setMode('open') },
     h('span', { class: 'radio' }),
     h('span', { class: 'col', style: { gap: '2px' } },
-      label('Sem senha', 'medium'), small('Qualquer pessoa que acessar o endereço controla o painel.')));
+      label(t('web.access.open'), 'medium'), small(t('web.access.open_desc'))));
 
   const passBox = h('div', { class: 'col', style: { gap: '12px' } },
-    h('label', { class: 'field' }, small('Usuário'), user),
+    h('label', { class: 'field' }, small(t('web.form.user')), user),
     h('div', { class: 'two row', style: { alignItems: 'stretch', gap: '12px' } },
-      h('label', { class: 'field grow' }, small('Senha (mín. 8 caracteres)'), pass),
-      h('label', { class: 'field grow' }, small('Confirmar senha'), pass2)));
+      h('label', { class: 'field grow' }, small(t('web.form.password_min', { min: 8 })), pass),
+      h('label', { class: 'field grow' }, small(t('web.form.password_confirm')), pass2)));
 
   const openBox = h('div', { class: 'warn-box' },
-    h('span', { class: 'title' }, '⚠ Painel sem senha não é seguro'),
+    h('span', { class: 'title' }, '⚠ ' + t('web.access.warn_title')),
     h('ul', null,
-      h('li', null, 'Qualquer pessoa que alcance este endereço pode cadastrar, alterar e remover repositórios — inclusive apagar as cópias locais do disco.'),
-      h('li', null, 'Também pode fazer o servidor clonar qualquer URL e escolher em que pasta gravar.'),
-      h('li', null, 'Use só numa rede isolada e confiável, ou com o servidor escutando em 127.0.0.1 (acesso por túnel SSH).')),
-    h('label', { class: 'check' }, risk, h('span', null, 'Entendo os riscos e quero deixar o painel sem senha.')));
+      h('li', null, t('web.access.warn_1')),
+      h('li', null, t('web.access.warn_2')),
+      h('li', null, t('web.access.warn_3'))),
+    h('label', { class: 'check' }, risk, h('span', null, t('web.access.accept'))));
 
   function setMode(m) {
     st.mode = m;
@@ -301,14 +340,14 @@ function accessFields(opts) {
     /** Monta o corpo da requisição ou devolve a mensagem de erro. */
     read() {
       if (st.mode === 'open') {
-        if (!risk.checked) return { error: 'Marque a confirmação de que entende os riscos.' };
+        if (!risk.checked) return { error: t('web.form.err_accept') };
         return { body: { mode: 'open', accept_risk: true } };
       }
       const u = user.value.trim();
-      if (!u) return { error: 'Informe o usuário.' };
-      if (/\s/.test(u)) return { error: 'O usuário não pode ter espaços.' };
-      if ([...pass.value].length < 8) return { error: 'A senha precisa ter pelo menos 8 caracteres.' };
-      if (pass.value !== pass2.value) return { error: 'As senhas não conferem.' };
+      if (!u) return { error: t('web.form.err_user') };
+      if (/\s/.test(u)) return { error: t('web.form.err_user_spaces') };
+      if ([...pass.value].length < 8) return { error: t('web.form.err_password_short', { min: 8 }) };
+      if (pass.value !== pass2.value) return { error: t('web.form.err_mismatch') };
       return { body: { mode: 'password', username: u, password: pass.value } };
     },
   };
@@ -336,38 +375,37 @@ function renderSetup() {
   });
   const access = accessFields({ mode: 'password' });
   const err = h('div', { class: 'error-text hidden', role: 'alert' });
-  const submit = button('Salvar e entrar', 'primary', save);
+  const submit = button(t('web.setup.submit'), 'primary', save);
 
   async function save() {
     err.classList.add('hidden');
-    if (!code.value.trim()) return showErr('Informe o código de configuração.');
+    if (!code.value.trim()) return showErr(t('web.setup.err_code'));
     const r = access.read();
     if (r.error) return showErr(r.error);
     submit.disabled = true;
-    submit.textContent = 'Salvando…';
+    submit.textContent = t('form.saving');
     try {
       await api('POST', '/auth/setup', Object.assign({ code: code.value }, r.body));
-      toast(r.body.mode === 'open' ? 'Painel configurado sem senha' : 'Acesso configurado');
+      toast(r.body.mode === 'open' ? t('web.setup.done_open') : t('web.setup.done'));
       boot();
     } catch (e) {
       showErr(e.message);
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Salvar e entrar';
+      submit.textContent = t('web.setup.submit');
     }
   }
   function showErr(m) { err.textContent = m; err.classList.remove('hidden'); }
 
   const body = h('form', { class: 'col', style: { gap: '16px' }, onsubmit: (e) => { e.preventDefault(); save(); } },
     h('label', { class: 'field' },
-      small('Código de configuração'), code,
-      small('Aparece no terminal onde o servidor foi iniciado (sbdeath web) e no arquivo web-setup-code da pasta de dados.')),
-    h('div', { class: 'col', style: { gap: '6px' } }, small('Como proteger o painel'), access.el),
+      small(t('web.setup.code')), code,
+      small(t('web.setup.code_hint'))),
+    h('div', { class: 'col', style: { gap: '6px' } }, small(t('web.setup.protect')), access.el),
     err,
     h('button', { type: 'submit', class: 'hidden', tabindex: '-1' }));
 
-  clear($('#app')).appendChild(authCard('Configurar acesso',
-    'Primeiro acesso a este servidor. Defina quem pode gerenciar os repositórios por aqui.', body, submit));
+  clear($('#app')).appendChild(authCard(t('web.setup.title'), t('web.setup.subtitle'), body, submit));
   (preset ? access : { focus: () => code.focus() }).focus();
 }
 
@@ -375,17 +413,17 @@ function renderLogin() {
   const user = h('input', { class: 'input', autocomplete: 'username', maxlength: 64 });
   const pass = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', maxlength: 256 });
   const err = h('div', { class: 'error-text hidden', role: 'alert' });
-  const submit = button('Entrar', 'primary', login);
+  const submit = button(t('web.login.submit'), 'primary', login);
 
   async function login() {
     err.classList.add('hidden');
     if (!user.value.trim() || !pass.value) {
-      err.textContent = 'Informe usuário e senha.';
+      err.textContent = t('web.login.err_empty');
       err.classList.remove('hidden');
       return;
     }
     submit.disabled = true;
-    submit.textContent = 'Entrando…';
+    submit.textContent = t('web.login.busy');
     try {
       await api('POST', '/auth/login', { username: user.value.trim(), password: pass.value });
       boot();
@@ -396,17 +434,17 @@ function renderLogin() {
       pass.focus();
     } finally {
       submit.disabled = false;
-      submit.textContent = 'Entrar';
+      submit.textContent = t('web.login.submit');
     }
   }
 
   const body = h('form', { class: 'col', style: { gap: '16px' }, onsubmit: (e) => { e.preventDefault(); login(); } },
-    h('label', { class: 'field' }, small('Usuário'), user),
-    h('label', { class: 'field' }, small('Senha'), pass),
+    h('label', { class: 'field' }, small(t('web.form.user')), user),
+    h('label', { class: 'field' }, small(t('web.form.password')), pass),
     err,
     h('button', { type: 'submit', class: 'hidden', tabindex: '-1' }));
 
-  clear($('#app')).appendChild(authCard('Entrar', 'Painel de gerenciamento do SaveBeforeDeath neste servidor.', body, submit));
+  clear($('#app')).appendChild(authCard(t('web.login.submit'), t('web.login.subtitle'), body, submit));
   user.focus();
 }
 
@@ -441,6 +479,12 @@ async function refresh(force) {
     const data = await api('GET', '/snapshot');
     S.skew = new Date(data.server.now).getTime() - Date.now();
     S.data = data;
+    // O idioma foi trocado (pelo app, pelo `sbdeath lang` ou por outra aba): refaz tudo.
+    if (data.language && data.language.code !== I.code) {
+      await loadTexts();
+      renderShell();
+      force = true;
+    }
     // Só redesenha quando algo mudou (ou a cada 30 s, para os "há X min").
     const sig = JSON.stringify([data.repos, data.activity.slice(0, 20).map((e) => e.id), data.auth, data.server.git,
       data.settings, Math.floor(Date.now() / 30000)]);
@@ -464,7 +508,7 @@ function go(view) {
 
 // ── estrutura ──
 
-const TITLES = { repos: 'Todos os repositórios', activity: 'Atividade', offline: 'Offline', settings: 'Configurações' };
+const TITLES = { repos: 'topbar.all_repos', activity: 'nav.activity', offline: 'nav.offline', settings: 'nav.settings' };
 
 function renderShell() {
   const nav = (view, title) => h('button', {
@@ -474,16 +518,16 @@ function renderShell() {
 
   const sidebar = h('aside', { class: 'sidebar' + (S.sidebarOpen ? ' open' : ''), id: 'sidebar' },
     h('div', { class: 'brand' }, h('span', { class: 'logo' }), h('span', { class: 'name' }, 'SaveBeforeDeath'), tag('Web')),
-    nav('repos', 'Repositórios'),
-    nav('activity', 'Atividade'),
-    nav('offline', 'Offline'),
+    nav('repos', t('nav.repos')),
+    nav('activity', t('nav.activity')),
+    nav('offline', t('nav.offline')),
     h('div', { class: 'sep' }),
-    nav('settings', 'Configurações'),
+    nav('settings', t('nav.settings')),
     h('div', { class: 'spacer' }),
     h('div', { class: 'panel next' },
-      small('Próxima sincronização'),
+      small(t('sidebar.next_sync')),
       label('—', 'clamp1'),
-      button('Sincronizar tudo', '', syncAll)),
+      button(t('action.sync_all'), '', syncAll)),
     h('div', { class: 'status' }, h('span', { class: 'dot lg c-green', id: 'status-dot' }), small('')));
   sidebar.querySelector('.next .label').id = 'next-sync';
   sidebar.querySelector('.status .small').id = 'status-text';
@@ -491,8 +535,8 @@ function renderShell() {
   const top = h('header', { class: 'topbar' },
     h('div', { class: 'row' },
       button(svg(ICONS.menu, 16), 'ghost icon menu-btn', () => toggleSidebar(true), { 'aria-label': 'Menu' }),
-      h('span', { class: 'title' }, TITLES[S.view])),
-    button('+ Adicionar', '', () => openForm(null)));
+      h('span', { class: 'title' }, t(TITLES[S.view]))),
+    button(t('topbar.add'), '', () => openForm(null)));
 
   const shell = h('div', { class: 'shell' },
     sidebar,
@@ -538,12 +582,13 @@ function pageSkeleton() {
     return h('div', { class: 'page' },
       h('div', { class: 'toolbar' },
         h('input', {
-          class: 'input search', type: 'search', placeholder: 'Buscar repositórios...', value: S.query, 'aria-label': 'Buscar',
+          class: 'input search', type: 'search', placeholder: t('repos.search'), value: S.query, 'aria-label': t('web.search'),
           oninput: (e) => { S.query = e.target.value; renderDynamic(); },
         }),
-        chip('all', 'Todos'), chip('online', 'Online'), chip('offline', 'Offline'), chip('error', 'Com erro'), chip('paused', 'Pausados'),
-        h('div', { class: 'seg' }, layout(false, 'Grade'), layout(true, 'Lista')),
-        button('Sincronizar tudo', 'primary', syncAll)),
+        chip('all', t('filter.all')), chip('online', t('filter.online')), chip('offline', t('filter.offline')),
+        chip('error', t('filter.error')), chip('paused', t('filter.paused')),
+        h('div', { class: 'seg' }, layout(false, t('repos.grid')), layout(true, t('repos.list'))),
+        button(t('action.sync_all'), 'primary', syncAll)),
       h('div', { id: 'page-body' }));
   }
   if (S.view === 'settings') return h('div', { class: 'page narrow', id: 'page-body' });
@@ -562,11 +607,11 @@ function renderDynamic() {
 
   const next = rs.filter((r) => !r.paused).map((r) => [nextRun(r), r.name]).sort((a, b) => a[0] - b[0])[0];
   $('#next-sync').textContent = !S.data.server.scheduler
-    ? 'Agendador desligado'
-    : next ? `${next[1]} · ${next[0] <= now() ? 'agora' : timeAgo(next[0])}` : '—';
+    ? t('web.scheduler_off')
+    : next ? `${next[1]} · ${next[0] <= now() ? t('time.now') : timeAgo(next[0])}` : '—';
   const syncing = rs.filter((r) => r.health === 'syncing').length;
   $('#status-dot').className = 'dot lg ' + (syncing ? 'c-blue' : 'c-green');
-  $('#status-text').textContent = syncing ? `Sincronizando ${syncing}…` : `Monitorando ${rs.length} repositório(s)`;
+  $('#status-text').textContent = syncing ? t('sidebar.syncing', { count: syncing }) : t('sidebar.watching', { count: rs.length });
 
   renderBanners();
 
@@ -591,17 +636,17 @@ function renderBanners() {
     box.appendChild(h('div', { class: 'banner amber' },
       h('span', { class: 'dot lg c-amber' }),
       h('div', { class: 'grow' },
-        label('Acesso sem senha', 'strong'),
-        small('Qualquer pessoa que alcance este endereço pode gerenciar e apagar os repositórios.')),
-      button('Definir senha', 'primary', () => openAccessForm('password'))));
+        label(t('web.open_banner.title'), 'strong'),
+        small(t('web.open_banner.desc'))),
+      button(t('web.set_password'), 'primary', () => openAccessForm('password'))));
   }
   if (!S.data.server.git) {
     box.appendChild(h('div', { class: 'banner red' },
       h('span', { class: 'dot lg c-red' }),
       h('div', { class: 'grow' },
-        label('Git não encontrado no servidor', 'strong'),
-        small('Instale o git (ex.: sudo apt install git). As sincronizações ficam paradas até lá.')),
-      button('Verificar novamente', '', checkGit)));
+        label(t('web.err.no_git'), 'strong'),
+        small(t('web.git_missing_desc'))),
+      button(t('gate.retry'), '', checkGit)));
   }
 }
 
@@ -610,13 +655,13 @@ function setOfflineBanner(msg) {
   if (!box || box.querySelector('.conn')) return;
   box.appendChild(h('div', { class: 'banner red conn' },
     h('span', { class: 'dot lg c-red' }),
-    h('div', { class: 'grow' }, label('Sem conexão com o servidor', 'strong'), small(msg))));
+    h('div', { class: 'grow' }, label(t('web.err.offline'), 'strong'), small(msg))));
 }
 
 async function checkGit() {
   try {
     const r = await api('POST', '/git/check');
-    toast(r.git ? `Git encontrado: ${r.git}` : 'Git ainda não encontrado', !r.git);
+    toast(r.git ? t('web.git_found', { version: r.git }) : t('web.git_still_missing'), !r.git);
     refresh(true);
   } catch (e) { toast(e.message, true); }
 }
@@ -626,7 +671,7 @@ async function checkGit() {
 async function syncAll() {
   try {
     const r = await api('POST', '/sync-all');
-    toast(r.count === 0 ? 'Nenhum repositório ativo' : `Sincronizando ${r.count} repositório(s)…`);
+    toast(r.count === 0 ? t('toast.no_active_repos') : t('toast.syncing_repos', { count: r.count }));
     setTimeout(() => refresh(false), 400);
   } catch (e) { toast(e.message, true); }
 }
@@ -643,7 +688,7 @@ async function syncNow(id) {
 async function setPaused(id, paused) {
   try {
     await api('PATCH', `/repos/${encodeURIComponent(id)}`, { paused });
-    toast(paused ? 'Sincronização pausada' : 'Sincronização retomada');
+    toast(paused ? t('toast.paused') : t('toast.resumed'));
     refresh(true);
   } catch (e) { toast(e.message, true); }
 }
@@ -672,19 +717,19 @@ function renderRepos(body) {
   const filtered = rs.filter(matches);
   const cards = h('div', { class: 'cards' + (S.list ? ' list' : '') }, filtered.map(card));
   if (filtered.length === 0 && rs.length > 0) {
-    cards.appendChild(h('div', { class: 'panel', style: { padding: '24px', width: '100%' } }, small('Nenhum repositório corresponde à busca.')));
+    cards.appendChild(h('div', { class: 'panel', style: { padding: '24px', width: '100%' } }, small(t('repos.no_match'))));
   }
   if (!S.query.trim() && S.filter === 'all') {
-    cards.appendChild(h('button', { type: 'button', class: 'add-card', onclick: () => openForm(null) }, label('+ Adicionar repositório')));
+    cards.appendChild(h('button', { type: 'button', class: 'add-card', onclick: () => openForm(null) }, label(t('repos.add_card'))));
   }
   const recent = S.data.activity.slice(0, 6);
   append(body, [h('div', { class: 'columns' },
     h('div', { class: 'side-col' },
-      h('h2', { class: 'section-title' }, 'Visão geral'), overview(),
-      h('h2', { class: 'section-title' }, 'Alertas'), alerts(),
-      h('h2', { class: 'section-title' }, 'Atividade recente'),
-      h('div', { class: 'panel' }, recent.length ? recent.map(feedItem) : empty('Clones e novos commits aparecem aqui.'))),
-    h('div', { class: 'main-col' }, h('h2', { class: 'section-title' }, 'Repositórios'), cards))]);
+      h('h2', { class: 'section-title' }, t('repos.overview')), overview(),
+      h('h2', { class: 'section-title' }, t('repos.alerts')), alerts(),
+      h('h2', { class: 'section-title' }, t('repos.recent_activity')),
+      h('div', { class: 'panel' }, recent.length ? recent.map(feedItem) : empty(t('repos.recent_activity_empty')))),
+    h('div', { class: 'main-col' }, h('h2', { class: 'section-title' }, t('nav.repos')), cards))]);
 }
 
 function overview() {
@@ -701,12 +746,12 @@ function overview() {
     .filter((e) => (e.kind === 'pull' || e.kind === 'clone') && new Date(e.at) >= since)
     .reduce((n, e) => n + (e.commits || 0), 0);
   return h('div', { class: 'panel' },
-    h('div', { class: 'panel-head' }, small('Últimas 24 horas'), button('Adicionar', 'primary', () => openForm(null))),
-    stat('Online', GREEN, rs.filter((r) => r.remote_online === true).length, rs.length),
-    stat('Offline', AMBER, rs.filter((r) => r.remote_online === false).length, rs.length),
-    stat('Com erro', RED, rs.filter((r) => r.health === 'error').length, rs.length),
-    stat('Verificados', BLUE, rs.filter((r) => r.last_attempt && new Date(r.last_attempt) >= since).length, rs.length),
-    stat('Commits puxados', BLUE, pulled, null));
+    h('div', { class: 'panel-head' }, small(t('overview.last_24h')), button(t('action.add'), 'primary', () => openForm(null))),
+    stat(t('health.online'), GREEN, rs.filter((r) => r.remote_online === true).length, rs.length),
+    stat(t('health.offline'), AMBER, rs.filter((r) => r.remote_online === false).length, rs.length),
+    stat(t('filter.error'), RED, rs.filter((r) => r.health === 'error').length, rs.length),
+    stat(t('overview.checked'), BLUE, rs.filter((r) => r.last_attempt && new Date(r.last_attempt) >= since).length, rs.length),
+    stat(t('overview.pulled'), BLUE, pulled, null));
 }
 
 function alerts() {
@@ -714,21 +759,21 @@ function alerts() {
   const problems = rs.filter((r) => r.remote_online === false || r.health === 'error');
   if (!problems.length) {
     return h('div', { class: 'panel' }, empty(rs.length
-      ? 'Tudo certo — todos os remotos responderam ao último fetch.'
-      : 'Você será alertado quando um repositório ficar offline ou falhar.'));
+      ? t('alerts.all_good')
+      : t('alerts.empty_no_repos')));
   }
   return h('div', { class: 'panel' }, problems.map((r) => h('button', { type: 'button', class: 'alert-item', onclick: () => openDrawer(r.id) },
     h('span', { class: 'dot c-' + (r.remote_online === false ? AMBER : RED) }),
     h('span', { class: 'body' },
       label(r.name, 'medium'),
-      small(r.remote_online === false ? `Offline ${timeAgo(parseDate(r.offline_since))}` : firstLine(r.last_error), 'clamp2')))));
+      small(r.remote_online === false ? t('card.offline_since', { time: timeAgo(parseDate(r.offline_since)) }) : firstLine(r.last_error), 'clamp2')))));
 }
 
 function feedItem(e) {
   const known = !!repoById(e.repo_id);
   return h(known ? 'button' : 'div', { type: known ? 'button' : null, class: 'feed-item', onclick: known ? () => openDrawer(e.repo_id) : null, style: known ? null : { cursor: 'default' } },
     h('span', { class: 'dot c-' + (EVENT_COLOR[e.kind] || GRAY) }),
-    h('span', { class: 'body' }, label(e.repo_name, 'medium'), small(e.message, 'clamp2')),
+    h('span', { class: 'body' }, label(e.repo_name, 'medium'), small(e.text || e.message, 'clamp2')),
     small(timeAgo(parseDate(e.at))));
 }
 
@@ -738,13 +783,13 @@ function card(r) {
   const mark = { syncing: '…', online: '✓', offline: '!', error: '!' }[r.health] || '↻';
   const branch = r.current_branch || r.branch || '—';
   const hash = r.last_commit ? ` · ${r.last_commit.short_hash}` : '';
-  const synced = r.last_sync ? `sincronizado ${timeAgo(parseDate(r.last_sync))}` : 'nunca sincronizado';
-  const commitMsg = r.last_commit ? r.last_commit.message : r.status === 'syncing' ? 'Clonando repositório…' : 'Aguardando primeira sincronização';
+  const synced = r.last_sync ? t('card.synced', { time: timeAgo(parseDate(r.last_sync)) }) : t('card.never_synced');
+  const commitMsg = r.last_commit ? r.last_commit.message : r.status === 'syncing' ? t('card.cloning') : t('card.waiting_first_sync');
 
   let problem = null;
   if (r.remote_online === false) {
-    const seen = r.last_seen_online ? `último contato ${timeAgo(parseDate(r.last_seen_online))}` : 'remoto nunca respondeu';
-    problem = h('span', { class: 'small clamp2 t-amber' }, `Offline ${timeAgo(parseDate(r.offline_since))} · ${seen}`);
+    const seen = r.last_seen_online ? t('card.last_contact', { time: timeAgo(parseDate(r.last_seen_online)) }) : t('card.never_responded');
+    problem = h('span', { class: 'small clamp2 t-amber' }, `${t('card.offline_since', { time: timeAgo(parseDate(r.offline_since)) })} · ${seen}`);
   } else if (r.health === 'error') {
     problem = h('span', { class: 'small clamp2 t-red' }, firstLine(r.last_error));
   }
@@ -761,7 +806,7 @@ function card(r) {
         h('span', { class: 'clamp1', style: { fontSize: '14px', fontWeight: '600' } }, r.name),
         small(r.source.label, 'clamp1')),
       h('button', {
-        type: 'button', class: 'sync-btn t-' + color, title: 'Sincronizar agora', 'aria-label': `Sincronizar ${r.name} agora`,
+        type: 'button', class: 'sync-btn t-' + color, title: t('drawer.sync_now'), 'aria-label': t('web.sync_repo_now', { name: r.name }),
         onclick: (e) => { e.stopPropagation(); syncNow(r.id); },
       }, mark)),
     label(commitMsg, 'clamp1'),
@@ -769,8 +814,8 @@ function card(r) {
     problem,
     h('div', { class: 'tags' },
       pill(healthLabel(r), color),
-      r.paused && r.health !== 'paused' ? tag('Pausado') : null,
-      r.last_commit ? tag(`Último commit ${timeAgo(parseDate(r.last_commit.date))}`) : null,
+      r.paused && r.health !== 'paused' ? tag(t('health.paused')) : null,
+      r.last_commit ? tag(t('card.last_commit', { time: timeAgo(parseDate(r.last_commit.date)) })) : null,
       tag(fmtInterval(r.interval_minutes))));
   return el;
 }
@@ -782,17 +827,17 @@ function pageHeader(title, sub) {
 function renderActivity(body) {
   const items = S.data.activity;
   append(body, [
-    pageHeader('Atividade', 'Clones, novos commits puxados, erros e repositórios que ficaram offline.'),
-    h('div', { class: 'panel' }, items.length ? items.map(feedItem) : empty('Nenhuma atividade ainda.')),
+    pageHeader(t('nav.activity'), t('activity.subtitle')),
+    h('div', { class: 'panel' }, items.length ? items.map(feedItem) : empty(t('activity.empty'))),
   ]);
 }
 
 function renderOffline(body) {
   const list = repos().filter((r) => r.remote_online === false);
   append(body, [
-    pageHeader('Offline', 'Repositórios cujo remoto não respondeu ao último git fetch. A cópia local continua preservada.'),
+    pageHeader(t('nav.offline'), t('offline.subtitle')),
     h('div', { class: 'cards' + (S.list ? ' list' : '') },
-      list.length ? list.map(card) : h('div', { class: 'panel', style: { width: '100%' } }, empty('✓ Nenhum repositório offline.'))),
+      list.length ? list.map(card) : h('div', { class: 'panel', style: { width: '100%' } }, empty(t('offline.empty')))),
   ]);
 }
 
@@ -807,54 +852,68 @@ function setting(title, desc, actions, extraClass) {
 function renderSettings(body) {
   const d = S.data;
   const st = d.settings;
-  const dirInput = h('input', { class: 'input mono', value: st.repos_dir, spellcheck: 'false', 'aria-label': 'Pasta dos repositórios' });
+  const dirInput = h('input', { class: 'input mono', value: st.repos_dir, spellcheck: 'false', 'aria-label': t('settings.repos_dir') });
   const saveDir = async (value) => {
     try {
       await api('PUT', '/settings', { repos_dir: value });
-      toast('Configuração salva');
+      toast(t('toast.saved'));
       await refresh(true);
       rerenderSettings();
     } catch (e) { toast(e.message, true); }
   };
-  const copyBtn = (text, what) => button('Copiar', '', async () => toast(await copyText(text) ? `${what} copiado` : 'Não foi possível copiar', false));
+  const copyBtn = (text) => button(t('drawer.copy'), '', async () => toast(await copyText(text) ? t('toast.path_copied') : t('web.copy_failed'), false));
+
+  // Idioma: a mesma configuração do app e do `sbdeath lang` (fica no banco).
+  const langSelect = h('select', {
+    class: 'input', 'aria-label': t('settings.language'),
+    onchange: async (e) => {
+      try {
+        await api('PUT', '/settings', { language: e.target.value });
+        await loadTexts();
+        toast(t('toast.saved'));
+        renderShell();
+        await refresh(true);
+      } catch (err) { toast(err.message, true); }
+    },
+  },
+  h('option', { value: 'auto' }, t('settings.language_auto', { language: I.system })),
+  I.languages.map((l) => h('option', { value: l.code }, l.name)));
+  langSelect.value = I.preference;
 
   const auth = d.auth;
   const accessDesc = auth.mode === 'open'
     ? h('div', { class: 'col', style: { gap: '4px' } },
-      h('span', { class: 'small t-amber' }, '⚠ Sem senha: qualquer pessoa que alcance este endereço controla o painel.'),
-      small('Recomendado: defina um usuário e uma senha.'))
+      h('span', { class: 'small t-amber' }, '⚠ ' + t('web.settings.open_warning')),
+      small(t('web.settings.open_hint')))
     : h('div', { class: 'col', style: { gap: '4px' } },
-      small(`Protegido por usuário e senha. Conectado como ${auth.username || '—'}.`),
-      small('Sessões expiram após 12 h sem uso. Esqueceu a senha? No servidor, rode: sbdeath web reset'));
+      small(t('web.settings.protected', { user: auth.username || '—' })),
+      small(t('web.settings.sessions')));
 
   append(body, [
-    pageHeader('Configurações', 'Este painel controla o SaveBeforeDeath instalado neste servidor. Nada sai daqui além do próprio git fetch.'),
+    pageHeader(t('nav.settings'), t('web.settings.subtitle')),
     h('div', { class: 'panel' },
-      setting('Pasta dos repositórios',
+      setting(t('settings.language'), small(t('web.settings.language_desc')), langSelect),
+      setting(t('settings.repos_dir'),
         h('div', { class: 'col', style: { gap: '8px' } },
-          small(`Novos repositórios são clonados aqui. Os já cadastrados continuam onde estão.${st.repos_dir_is_default ? ' (padrão)' : ''}`),
+          small(t('settings.repos_dir_desc') + (st.repos_dir_is_default ? ` (${t('common.default')})` : '')),
           h('form', { class: 'row', onsubmit: (e) => { e.preventDefault(); saveDir(dirInput.value); } },
-            dirInput, h('button', { type: 'submit', class: 'btn primary' }, 'Salvar'),
-            st.repos_dir_is_default ? null : button('Usar padrão', '', () => saveDir('')))),
+            dirInput, h('button', { type: 'submit', class: 'btn primary' }, t('form.save')),
+            st.repos_dir_is_default ? null : button(t('settings.use_default'), '', () => saveDir('')))),
         null, 'stack'),
-      setting('Acesso ao painel', accessDesc, [
+      setting(t('web.settings.access'), accessDesc, [
         auth.mode === 'open'
-          ? button('Definir senha', 'primary', () => openAccessForm('password'))
-          : button('Alterar acesso…', '', () => openAccessForm('password')),
-        auth.mode === 'password' ? button('Sair', '', logout) : null,
+          ? button(t('web.set_password'), 'primary', () => openAccessForm('password'))
+          : button(t('web.settings.change_access'), '', () => openAccessForm('password')),
+        auth.mode === 'password' ? button(t('web.logout'), '', logout) : null,
       ]),
-      setting('Sincronização automática',
-        small(d.server.scheduler
-          ? 'Ligada: enquanto o sbdeath web estiver rodando, a cada 10 s ele verifica quais repositórios venceram o intervalo e executa git fetch.'
-          : 'Desligada (--no-scheduler): os repositórios só sincronizam pelo botão "Sincronizar", pelo app desktop ou por sbdeath sync.'),
+      setting(t('web.settings.scheduler'),
+        small(d.server.scheduler ? t('web.settings.scheduler_on') : t('web.settings.scheduler_off')),
         null),
-      setting('Dados do aplicativo', h('span', { class: 'mono muted' }, st.data_dir), copyBtn(st.data_dir, 'Caminho')),
-      setting('Como funciona',
-        small('Se o fetch falhar, o repositório é marcado como offline e a cópia local é preservada. Se funcionar, aplica os commits com git merge --ff-only (nunca sobrescreve mudanças locais).'),
-        null),
-      setting('Versão',
-        small(`SaveBeforeDeath ${d.server.version} · ${d.server.git || 'git não encontrado'}`),
-        button('Verificar git', '', checkGit))),
+      setting(t('settings.data'), h('span', { class: 'mono muted' }, st.data_dir), copyBtn(st.data_dir)),
+      setting(t('settings.how'), small(t('web.settings.how_desc')), null),
+      setting(t('settings.version'),
+        small(`SaveBeforeDeath ${d.server.version} · ${d.server.git || t('git.not_found')}`),
+        button(t('web.check_git'), '', checkGit))),
   ]);
 }
 
@@ -918,47 +977,47 @@ function renderDrawer() {
 
   const section = (title, ...kids) => h('div', { class: 'section' }, h('div', { class: 'section-label' }, title), kids);
   const next = nextRun(r);
-  const nextTxt = next === null ? 'Pausado' : next <= now() ? 'agora' : timeAgo(next);
-  const remote = r.remote_online === true ? 'Respondendo ao fetch'
-    : r.remote_online === false ? `Inacessível ${timeAgo(parseDate(r.offline_since))}` : 'Ainda não verificado';
+  const nextTxt = next === null ? t('health.paused') : next <= now() ? t('time.now') : timeAgo(next);
+  const remote = r.remote_online === true ? t('drawer.remote_ok')
+    : r.remote_online === false ? t('drawer.remote_down', { time: timeAgo(parseDate(r.offline_since)) }) : t('drawer.remote_unknown');
   const events = S.data.activity.filter((e) => e.repo_id === r.id).slice(0, 15);
   const c = r.last_commit;
 
   layer = h('div', { class: 'layer', id: 'drawer' },
     h('div', { class: 'scrim', onclick: () => { S.drawer = null; renderDrawer(); } }),
-    h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Detalhes de ${r.name}` },
+    h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': t('web.details_of', { name: r.name }) },
       h('div', { class: 'head' },
         badge(r.source.provider, 36),
         h('div', { class: 'grow col' },
           h('span', { style: { fontSize: '17px', fontWeight: '600' } }, r.name),
           small(`${r.source.provider_label} · ${r.source.label}`)),
-        button('✕', '', () => { S.drawer = null; renderDrawer(); }, { 'aria-label': 'Fechar' })),
+        button('✕', '', () => { S.drawer = null; renderDrawer(); }, { 'aria-label': t('web.close') })),
       h('div', { class: 'actions' },
-        button('Sincronizar agora', 'primary', () => syncNow(r.id)),
-        button(r.paused ? 'Retomar' : 'Pausar', '', () => setPaused(r.id, !r.paused)),
-        button('Editar', '', () => openForm(r.id)),
-        button('Remover', '', () => openConfirm(r.id))),
-      section('STATUS',
-        kv('Situação', pill(healthLabel(r), healthColor(r))),
-        kv('Remoto', label(remote)),
-        kv('Último contato', label(fmtDate(parseDate(r.last_seen_online)))),
-        kv('Última sincronização', label(fmtDate(parseDate(r.last_sync)))),
-        kv('Próxima', label(`${nextTxt} · ${fmtInterval(r.interval_minutes)}`)),
-        kv('Commits puxados', label(String(r.total_pulled))),
+        button(t('drawer.sync_now'), 'primary', () => syncNow(r.id)),
+        button(r.paused ? t('drawer.resume') : t('drawer.pause'), '', () => setPaused(r.id, !r.paused)),
+        button(t('drawer.edit'), '', () => openForm(r.id)),
+        button(t('action.remove'), '', () => openConfirm(r.id))),
+      section(t('drawer.section_status'),
+        kv(t('drawer.health'), pill(healthLabel(r), healthColor(r))),
+        kv(t('drawer.remote'), label(remote)),
+        kv(t('drawer.last_contact'), label(fmtDate(parseDate(r.last_seen_online)))),
+        kv(t('drawer.last_sync'), label(fmtDate(parseDate(r.last_sync)))),
+        kv(t('drawer.next'), label(`${nextTxt} · ${fmtInterval(r.interval_minutes)}`)),
+        kv(t('overview.pulled'), label(String(r.total_pulled))),
         r.last_error ? h('div', { class: 'errbox mono' }, r.last_error) : null),
-      section('REPOSITÓRIO',
-        r.description ? kv('Descrição', label(r.description)) : null,
-        kv('Origin', h('span', { class: 'mono' }, r.url)),
-        kv('Branch', label(r.current_branch || r.branch || 'padrão do remoto')),
-        kv('Pasta local', h('div', { class: 'col', style: { gap: '4px', alignItems: 'flex-start' } },
+      section(t('drawer.section_repo'),
+        r.description ? kv(t('drawer.description'), label(r.description)) : null,
+        kv(t('drawer.origin'), h('span', { class: 'mono' }, r.url)),
+        kv(t('drawer.branch'), label(r.current_branch || r.branch || t('common.remote_default'))),
+        kv(t('drawer.local_folder'), h('div', { class: 'col', style: { gap: '4px', alignItems: 'flex-start' } },
           h('span', { class: 'mono' }, r.path),
-          button('Copiar', '', async () => toast(await copyText(r.path) ? 'Caminho copiado' : 'Não foi possível copiar')))),
-        c ? [kv('Último commit', label(c.message)), kv('Autor', label(`${c.author} · ${timeAgo(parseDate(c.date))}`)),
-          kv('Hash', h('span', { class: 'mono' }, c.short_hash))] : null,
-        kv('Adicionado', label(fmtDate(parseDate(r.created_at))))),
+          button(t('drawer.copy'), '', async () => toast(await copyText(r.path) ? t('toast.path_copied') : t('web.copy_failed'))))),
+        c ? [kv(t('drawer.last_commit'), label(c.message)), kv(t('drawer.author'), label(`${c.author} · ${timeAgo(parseDate(c.date))}`)),
+          kv(t('drawer.hash'), h('span', { class: 'mono' }, c.short_hash))] : null,
+        kv(t('drawer.added'), label(fmtDate(parseDate(r.created_at))))),
       h('div', { style: { padding: '16px 0' } },
-        h('div', { class: 'section-label', style: { padding: '0 20px' } }, 'ATIVIDADE'),
-        events.length ? events.map(feedItem) : empty('Nenhuma atividade.'))));
+        h('div', { class: 'section-label', style: { padding: '0 20px' } }, t('drawer.section_activity')),
+        events.length ? events.map(feedItem) : empty(t('drawer.no_activity')))));
   document.body.insertBefore(layer, S.modal && S.modal.parentNode === document.body ? S.modal : null);
   layer.querySelector('.drawer').scrollTop = scroll;
 }
@@ -981,29 +1040,28 @@ function openForm(id) {
     lastUrl: '',
     busy: false,
   };
-  const knownIntervals = INTERVALS.map((i) => i[0]);
-  if (!knownIntervals.includes(f.interval)) INTERVALS.push([f.interval, fmtInterval(f.interval).replace('A cada ', '')]);
+  const intervals = INTERVALS.includes(f.interval) ? INTERVALS : [...INTERVALS, f.interval];
 
-  const urlIn = h('input', { class: 'input mono', placeholder: 'https://github.com/usuario/projeto.git', value: f.url, spellcheck: 'false' });
-  const nameIn = h('input', { class: 'input', placeholder: 'Gerado a partir da URL', value: f.name });
+  const urlIn = h('input', { class: 'input mono', placeholder: t('form.url_placeholder'), value: f.url, spellcheck: 'false' });
+  const nameIn = h('input', { class: 'input', placeholder: t('form.name_placeholder'), value: f.name });
   const pathIn = h('input', {
     class: 'input mono', spellcheck: 'false',
-    placeholder: isEdit ? '' : 'Pasta padrão', value: isEdit ? editing.path : '', readonly: isEdit,
+    placeholder: isEdit ? '' : t('form.path_placeholder'), value: isEdit ? editing.path : '', readonly: isEdit,
   });
   const remoteBox = h('div');
   const branchBox = h('div');
   const target = small('');
   const err = h('div', { class: 'error-text hidden', role: 'alert' });
   const intervalBox = h('div', { class: 'choices' });
-  const submit = button(isEdit ? 'Salvar' : 'Adicionar', 'primary', save);
+  const submit = button(isEdit ? t('form.save') : t('action.add'), 'primary', save);
 
   function renderIntervals() {
     clear(intervalBox);
-    for (const [m, t] of INTERVALS) {
+    for (const m of intervals) {
       intervalBox.appendChild(h('button', {
         type: 'button', class: 'choice' + (f.interval === m ? ' active' : ''), 'aria-pressed': String(f.interval === m),
         onclick: () => { f.interval = m; renderIntervals(); },
-      }, t));
+      }, intervalChoice(m)));
     }
   }
 
@@ -1011,7 +1069,7 @@ function openForm(id) {
     if (isEdit) return;
     const root = pathIn.value.trim() || S.data.settings.repos_dir;
     const n = nameIn.value.trim() || nameFromUrl(urlIn.value);
-    target.textContent = `Será clonado em: ${joinPath(root, folderName(n))}`;
+    target.textContent = t('form.clone_target', { path: joinPath(root, folderName(n)) });
   }
 
   function renderBranch() {
@@ -1025,12 +1083,12 @@ function openForm(id) {
       const list = info.branches.slice(0, 60);
       if (f.branch && !info.branches.includes(f.branch)) list.unshift(f.branch);
       append(branchBox, [h('div', { class: 'choices' },
-        choice('', 'Padrão do remoto'),
-        list.map((b) => choice(b, b === info.default_branch ? `${b} (padrão)` : b)))]);
-      if (info.branches.length > 60) branchBox.appendChild(small(`Mostrando 60 de ${info.branches.length} branches.`));
+        choice('', t('form.remote_default')),
+        list.map((b) => choice(b, b === info.default_branch ? `${b} (${t('common.default')})` : b)))]);
+      if (info.branches.length > 60) branchBox.appendChild(small(t('web.form.branches_shown', { shown: 60, total: info.branches.length })));
     } else {
       const input = h('input', {
-        class: 'input mono', value: f.branch, placeholder: 'Padrão do remoto', spellcheck: 'false',
+        class: 'input mono', value: f.branch, placeholder: t('form.remote_default'), spellcheck: 'false',
         oninput: (e) => { f.branch = e.target.value; },
       });
       branchBox.appendChild(input);
@@ -1041,13 +1099,13 @@ function openForm(id) {
     clear(remoteBox);
     const l = f.lookup;
     if (l.state === 'idle') return;
-    if (l.state === 'loading') { remoteBox.appendChild(h('div', { class: 'remote-box' }, small('Consultando origin…'))); return; }
+    if (l.state === 'loading') { remoteBox.appendChild(h('div', { class: 'remote-box' }, small(t('form.inspecting')))); return; }
     if (l.state === 'failed') { remoteBox.appendChild(h('div', { class: 'remote-box' }, h('span', { class: 'small t-red' }, l.error))); return; }
     const i = l.info;
     const tags = [];
-    if (i.private === true) tags.push('privado');
-    if (i.private === false) tags.push('público');
-    if (i.archived) tags.push('arquivado');
+    if (i.private === true) tags.push(t('remote.private').toLowerCase());
+    if (i.private === false) tags.push(t('remote.public').toLowerCase());
+    if (i.archived) tags.push(t('remote.archived').toLowerCase());
     if (i.language) tags.push(i.language);
     if (i.stars !== null && i.stars !== undefined) tags.push(`★ ${i.stars}`);
     const title = i.full_name || i.host || i.name;
@@ -1056,9 +1114,11 @@ function openForm(id) {
       i.description ? small(i.description) : null,
       tags.length ? h('div', { class: 'row wrap', style: { gap: '6px' } }, tags.map(tag)) : null,
       i.reachable
-        ? h('span', { class: 'small t-green' }, `✓ Acessível · ${i.branches.length} branch(es)${i.default_branch ? ` · padrão: ${i.default_branch}` : ''}${i.branches.length === 0 ? ' · repositório vazio' : ''}`)
-        : h('span', { class: 'small t-amber' }, `Não respondeu: ${firstLine(i.error || 'erro desconhecido')}. Dá para cadastrar mesmo assim.`),
-      !isEdit && i.registered_as ? h('span', { class: 'small t-amber' }, `Essa origin já está cadastrada como "${i.registered_as}".`) : null);
+        ? h('span', { class: 'small t-green' }, '✓ ' + [t('form.reachable', { count: i.branches.length }),
+          i.default_branch ? t('remote.default_branch', { branch: i.default_branch }) : null,
+          i.branches.length === 0 ? t('remote.empty') : null].filter(Boolean).join(' · '))
+        : h('span', { class: 'small t-amber' }, t('web.form.unreachable', { error: firstLine(i.error || t('common.unknown_error')) })),
+      !isEdit && i.registered_as ? h('span', { class: 'small t-amber' }, t('form.already_registered', { name: `"${i.registered_as}"` })) : null);
     remoteBox.appendChild(box);
   }
 
@@ -1107,21 +1167,21 @@ function openForm(id) {
       branch: f.branch.trim(),
       interval_minutes: f.interval,
     };
-    if (!body.url) { err.textContent = 'Informe a URL do repositório'; err.classList.remove('hidden'); return; }
+    if (!body.url) { err.textContent = t('error.url_required'); err.classList.remove('hidden'); return; }
     f.busy = true;
     submit.disabled = true;
-    submit.textContent = 'Salvando…';
+    submit.textContent = t('form.saving');
     try {
       if (isEdit) {
         body.description = f.description === null || f.description === undefined ? undefined : f.description;
         await api('PATCH', `/repos/${encodeURIComponent(editing.id)}`, body);
-        toast('Repositório atualizado');
+        toast(t('toast.repo_updated'));
       } else {
         body.description = f.description || null;
         body.parent_dir = pathIn.value.trim() || null;
         if (!body.branch) body.branch = null;
         await api('POST', '/repos', body);
-        toast('Repositório adicionado — clonando…');
+        toast(t('toast.repo_added'));
       }
       closeModal();
       refresh(true);
@@ -1131,27 +1191,26 @@ function openForm(id) {
     } finally {
       f.busy = false;
       submit.disabled = false;
-      submit.textContent = isEdit ? 'Salvar' : 'Adicionar';
+      submit.textContent = isEdit ? t('form.save') : t('action.add');
     }
   }
 
   const field = (title, content, cls) => h('label', { class: 'field' + (cls ? ' ' + cls : '') }, small(title), content);
   const content = h('form', { class: 'col', style: { gap: '16px' }, onsubmit: (e) => { e.preventDefault(); save(); } },
     h('div', { class: 'col', style: { gap: '4px' } },
-      h('h2', null, isEdit ? 'Editar repositório' : 'Adicionar repositório'),
-      small(isEdit ? 'Altere a origin, branch ou o intervalo de sincronização.'
-        : 'Informe a origin do Git. O repositório será clonado e atualizado periodicamente.')),
-    field('URL da origin', urlIn),
+      h('h2', null, isEdit ? t('form.edit_title') : t('form.add_title')),
+      small(isEdit ? t('form.edit_desc') : t('form.add_desc'))),
+    field(t('form.url'), urlIn),
     remoteBox,
-    h('div', { class: 'two' }, field('Nome', nameIn), field(isEdit ? 'Pasta local' : 'Pasta local (pasta-mãe, opcional)', pathIn)),
+    h('div', { class: 'two' }, field(t('form.name'), nameIn), field(isEdit ? t('drawer.local_folder') : t('web.form.parent_folder'), pathIn)),
     isEdit ? null : target,
-    h('div', { class: 'field' }, small('Branch'), branchBox),
-    h('div', { class: 'field' }, small('Intervalo'), intervalBox),
+    h('div', { class: 'field' }, small(t('drawer.branch')), branchBox),
+    h('div', { class: 'field' }, small(t('form.interval')), intervalBox),
     err,
     h('button', { type: 'submit', class: 'hidden', tabindex: '-1' }));
 
   renderIntervals(); renderBranch(); renderTarget();
-  showModal(modalShell(content, [button('Cancelar', '', closeModal), submit]), urlIn);
+  showModal(modalShell(content, [button(t('action.cancel'), '', closeModal), submit]), urlIn);
   if (isEdit) inspect(editing.url, 0, true);
 }
 
@@ -1161,26 +1220,26 @@ function openConfirm(id) {
   const r = repoById(id);
   if (!r) return;
   const del = h('input', { type: 'checkbox' });
-  const go = button('Remover', 'danger', async () => {
+  const go = button(t('action.remove'), 'danger', async () => {
     go.disabled = true;
     try {
       const res = await api('DELETE', `/repos/${encodeURIComponent(id)}?delete_files=${del.checked}`);
       closeModal();
       S.drawer = null;
       toast(del.checked
-        ? res.files_deleted ? `Removido e pasta apagada: ${r.name}` : `Removido: ${r.name} (a pasta não foi apagada: não existe ou não é um repositório git)`
-        : `Removido: ${r.name}`);
+        ? res.files_deleted ? t('web.removed_files', { name: r.name }) : t('web.removed_kept', { name: r.name })
+        : t('web.removed', { name: r.name }));
       refresh(true);
     } catch (e) { toast(e.message, true); go.disabled = false; }
   });
   const content = h('div', { class: 'col', style: { gap: '12px' } },
-    h('h2', null, 'Remover repositório'),
-    small(`"${r.name}" deixará de ser sincronizado. Por padrão a pasta local é mantida.`),
+    h('h2', null, t('confirm.title')),
+    small(t('web.confirm.body', { name: r.name })),
     h('label', { class: 'check' }, del,
       h('span', { class: 'col', style: { gap: '2px' } },
-        h('span', null, 'Também apagar a pasta local'),
+        h('span', null, t('web.confirm.delete_files')),
         h('span', { class: 'mono muted' }, r.path))));
-  showModal(modalShell(content, [button('Cancelar', '', closeModal), go], 'sm'));
+  showModal(modalShell(content, [button(t('action.cancel'), '', closeModal), go], 'sm'));
 }
 
 // ── acesso (configurações) ──
@@ -1191,16 +1250,16 @@ function openAccessForm(mode) {
   const cur = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', maxlength: 256 });
   const access = accessFields({ mode, username: current.username || '' });
   const err = h('div', { class: 'error-text hidden', role: 'alert' });
-  const save = button('Salvar', 'primary', async () => {
+  const save = button(t('form.save'), 'primary', async () => {
     err.classList.add('hidden');
     const r = access.read();
     if (r.error) { err.textContent = r.error; err.classList.remove('hidden'); return; }
-    if (needCurrent && !cur.value) { err.textContent = 'Informe a senha atual.'; err.classList.remove('hidden'); return; }
+    if (needCurrent && !cur.value) { err.textContent = t('web.form.err_current'); err.classList.remove('hidden'); return; }
     save.disabled = true;
     try {
       await api('POST', '/auth/change', Object.assign({ current_password: needCurrent ? cur.value : null }, r.body));
       closeModal();
-      toast(r.body.mode === 'open' ? 'Painel agora está SEM senha' : 'Acesso atualizado', r.body.mode === 'open');
+      toast(r.body.mode === 'open' ? t('web.access.now_open') : t('web.access.updated'), r.body.mode === 'open');
       await refresh(true);
       rerenderSettings();
     } catch (e) {
@@ -1210,13 +1269,13 @@ function openAccessForm(mode) {
   });
   const content = h('form', { class: 'col', style: { gap: '16px' }, onsubmit: (e) => { e.preventDefault(); save.click(); } },
     h('div', { class: 'col', style: { gap: '4px' } },
-      h('h2', null, current.mode === 'open' ? 'Proteger o painel' : 'Alterar acesso'),
-      small('As outras sessões abertas serão encerradas.')),
-    needCurrent ? h('label', { class: 'field' }, small('Senha atual'), cur) : null,
+      h('h2', null, current.mode === 'open' ? t('web.access.protect_title') : t('web.access.change_title')),
+      small(t('web.access.sessions_end'))),
+    needCurrent ? h('label', { class: 'field' }, small(t('web.form.password_current')), cur) : null,
     access.el,
     err,
     h('button', { type: 'submit', class: 'hidden', tabindex: '-1' }));
-  showModal(modalShell(content, [button('Cancelar', '', closeModal), save]), needCurrent ? cur : null);
+  showModal(modalShell(content, [button(t('action.cancel'), '', closeModal), save]), needCurrent ? cur : null);
 }
 
 boot();
