@@ -1,6 +1,6 @@
 [package]
 name = "sbdeath"
-version = "1.2.0"
+version = "1.3.0"
 edition = "2021"
 publish = false
 description = "SaveBeforeDeath CLI: the same actions as the app, from the terminal."
